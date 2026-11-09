@@ -2,6 +2,7 @@ import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import "./App.css";
 import { openPath } from "@tauri-apps/plugin-opener";
+import { open } from "@tauri-apps/plugin-dialog";
 import {
   AppShell,
   Burger,
@@ -22,6 +23,7 @@ import { useDisclosure } from "@mantine/hooks";
 function App() {
   const [greetMsg, setGreetMsg] = useState("");
   const [name, setName] = useState("");
+  const [selectedDir, setSelectedDir] = useState<string | null>(null);
   const [navbarOpened, { toggle: toggleNavbar }] = useDisclosure(true);
   const [asideOpened, { toggle: toggleAside }] = useDisclosure(true);
 
@@ -37,18 +39,36 @@ function App() {
     }
   };
 
+  const handleSelectDirectory = async () => {
+    try {
+      const selected = await open({
+        directory: true,
+        multiple: false,
+        title: "选择目录",
+      });
+      if (selected) {
+        const dirPath = selected as string;
+        setSelectedDir(dirPath);
+        const result = await invoke<string>("set_work_dir", { path: dirPath });
+        console.log("set_work_dir result:", result);
+      }
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
   return (
     <AppShell
       header={{ height: 56 }}
       navbar={{
         width: 280,
         breakpoint: "sm",
-        collapsed: { mobile: !navbarOpened },
+        collapsed: { mobile: !navbarOpened, desktop: !navbarOpened },
       }}
       aside={{
         width: 300,
         breakpoint: "sm",
-        collapsed: { mobile: !asideOpened },
+        collapsed: { mobile: !asideOpened, desktop: !asideOpened },
       }}
       padding="md"
     >
@@ -96,27 +116,37 @@ function App() {
           <Stack gap="sm">
             <Title order={5}>文件列表</Title>
             <Divider />
-            <Text size="sm" c="dimmed">
-              导航与文件列表将显示在此处。
-            </Text>
             <Button variant="light" fullWidth onClick={handleOpenFile}>
               打开文件
             </Button>
-            <Divider my="xs" />
-            <Text size="xs" c="dimmed">
-              最近文档
-            </Text>
-            {["文档 1.md", "文档 2.md", "文档 3.md"].map((file) => (
-              <Paper
-                key={file}
-                p="xs"
-                withBorder
-                radius="sm"
-                style={{ cursor: "pointer" }}
-              >
-                <Text size="sm">{file}</Text>
+            <Button variant="light" fullWidth onClick={handleSelectDirectory}>
+              选取目录
+            </Button>
+            {selectedDir && (
+              <Paper p="xs" withBorder radius="sm">
+                <Text size="xs" c="dimmed">
+                  当前目录：
+                </Text>
+                <Text size="sm" lineClamp={2}>
+                  {selectedDir}
+                </Text>
               </Paper>
-            ))}
+            )}
+            <Divider my="xs" />
+            {/*<Text size="xs" c="dimmed">*/}
+            {/*  最近文档*/}
+            {/*</Text>*/}
+            {/*{["文档 1.md", "文档 2.md", "文档 3.md"].map((file) => (*/}
+            {/*  <Paper*/}
+            {/*    key={file}*/}
+            {/*    p="xs"*/}
+            {/*    withBorder*/}
+            {/*    radius="sm"*/}
+            {/*    style={{ cursor: "pointer" }}*/}
+            {/*  >*/}
+            {/*    <Text size="sm">{file}</Text>*/}
+            {/*  </Paper>*/}
+            {/*))}*/}
           </Stack>
         </ScrollArea>
       </AppShell.Navbar>
