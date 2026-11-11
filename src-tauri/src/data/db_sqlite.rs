@@ -3,18 +3,22 @@ use rusqlite::Connection;
 use std::path::Path;
 use std::sync::Mutex;
 
-struct ChunkMetadata {
-    chunk_id: String,         // 唯一标识 (如 UUID)
-    source_file_path: String, // 原始 TXT 文件的绝对路径
-    file_name: String,        // 文件名 (用于前端展示，如 "公司规章制度.txt")
-    chunk_index: usize,       // 该 Chunk 在文件中的序号 (0, 1, 2...)
-    start_char_offset: usize, // 在原文本中的起始字符偏移量 (用于精准高亮/跳转)
-    end_char_offset: usize,   // 结束字符偏移量
+use serde::{Deserialize, Serialize};
 
-    // 上下文指针 (用于"上下文窗口"扩展，极其重要)
-    prev_chunk_id: Option<String>,
-    next_chunk_id: Option<String>,
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChunkMetadata {
+    pub chunk_id: String,         // 唯一标识 (UUID)
+    pub source_file_path: String, // 原始 TXT 文件的绝对路径
+    pub file_name: String,        // 文件名 (如 "公司规章制度.txt")
+    pub chunk_index: usize,       // 该 Chunk 在文件中的序号 (0, 1, 2...)
+    pub start_char_offset: usize, // 在原文本中的起始字符偏移量
+    pub end_char_offset: usize,   // 结束字符偏移量
+    pub content: String,
+    // 上下文指针 (用于"上下文窗口"扩展)
+    pub prev_chunk_id: Option<String>,
+    pub next_chunk_id: Option<String>,
 }
+
 
 
 
