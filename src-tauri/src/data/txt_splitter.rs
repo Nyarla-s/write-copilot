@@ -1,0 +1,54 @@
+use crate::data::db_sqlite::ChunkMetadata;
+use anyhow::{Result, bail};
+use std::path::Path;
+use text_splitter::{ChunkConfig, TextSplitter};
+use uuid::Uuid;
+
+/// 将单个 TXT 文件切片并生成带有完整元数据的 ChunkMetadata 列表
+pub fn split_file_into_chunks(
+    file_path: &Path,
+    target_size: usize,
+    overlap: usize,
+) -> Result<Vec<ChunkMetadata>> {
+    // 1. 读取文件内容 (假设文件为 UTF-8 编码)
+    let text = std::fs::read_to_string(file_path)?;
+
+    // 2. 提取文件元信息
+    let file_name = file_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("unknown.txt")
+        .to_string();
+
+    let source_file_path = file_path.canonicalize()?.to_string_lossy().to_string();
+    let config = ChunkConfig::new(target_size).with_overlap(overlap)?;
+    let splitter = TextSplitter::new(config);
+
+    let mut chunks_meta: Vec<ChunkMetadata> = Vec::new();
+
+    for (index, chunk_index) in splitter.chunk_char_indices(&text).enumerate() {
+        chunks_meta.push(ChunkMetadata {
+            chunk_id: Uuid::new_v4().to_string(),
+            source_file_path: source_file_path.clone(),
+            file_name: file_name.clone(),
+            chunk_index: index,
+            start_char_offset: chunk_index.char_offset,
+            end_char_offset: chunk_index.char_offset + chunk_index.chunk.chars().count(),
+            content: chunk_index.chunk.to_string(), // 提取实际文本
+            prev_chunk_id: None,
+            next_chunk_id: None,
+        });
+    }
+
+    let len = chunks_meta.len();
+    for i in 0..len {
+        if i > 0 {
+            chunks_meta[i].prev_chunk_id = Some(chunks_meta[i - 1].chunk_id.clone());
+        }
+        if i < len - 1 {
+            chunks_meta[i].next_chunk_id = Some(chunks_meta[i + 1].chunk_id.clone());
+        }
+    }
+
+    Ok(chunks_meta)
+}
