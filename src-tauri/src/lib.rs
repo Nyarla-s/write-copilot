@@ -1,8 +1,10 @@
 mod data;
 
+use crate::data::all_methods::{DataState, init_data, save_file, setup_logger};
 use log::{LevelFilter, error, info};
 use std::error::Error;
 use std::fs;
+use tauri::{Manager, State};
 use time::OffsetDateTime;
 use time::macros::format_description;
 
@@ -13,22 +15,37 @@ fn greet(name: &str) -> String {
 }
 
 #[tauri::command]
-fn set_work_dir(path: &str) -> String {
+async fn set_work_dir(path: String, data_state: State<'_, DataState>) -> Result<String, String> {
     let res = format!("Hello, {}! You've been greeted from Rust!", path);
     info!("{}", res);
-    res
+
+    let db = data_state.db.clone();
+    let tan_engine = data_state.tantivy_engine.clone();
+
+    // 🌟 核心：必须用 spawn_blocking 包裹！
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        // 在后台线程中执行耗时的同步任务
+        save_file(&path, db, tan_engine)
+    })
+    .await
+    .map_err(|e| format!("任务崩溃: {}", e));
+
+    Ok(res)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
+            app.manage(init_data());
+
             match setup_logger() {
                 Ok(_) => {}
                 Err(e) => {
                     error!("set log failed{}", e);
                 }
             };
+
             Ok(())
         })
         .plugin(tauri_plugin_opener::init())
@@ -37,32 +54,4 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![greet, set_work_dir])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
-}
-
-const LOG_TIME_FORMAT: &[time::format_description::FormatItem<'_>] =
-    format_description!("[year]-[month]-[day] [hour]:[minute]:[second].[subsecond digits:3]");
-
-fn setup_logger() -> Result<(), Box<dyn Error>> {
-    let home = dirs_next::home_dir()
-        .unwrap()
-        .join(".writer-copilot")
-        .join("logs");
-    fs::create_dir_all(&home)?;
-    let log_file = home.join("app.log");
-    fern::Dispatch::new()
-        .format(|out, message, record| {
-            let now = OffsetDateTime::now_local().unwrap_or_else(|_| OffsetDateTime::now_utc());
-            out.finish(format_args!(
-                "[{}][{}][{}] {}",
-                now.format(LOG_TIME_FORMAT).unwrap(),
-                record.level(),
-                record.target(),
-                message
-            ))
-        })
-        .level(LevelFilter::Debug)
-        .chain(std::io::stdout())
-        .chain(fern::log_file(log_file)?)
-        .apply()?;
-    Ok(())
 }

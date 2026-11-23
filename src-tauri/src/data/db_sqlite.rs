@@ -21,9 +21,9 @@ pub struct ChunkMetadata {
 // 定义数据库管理器，包含独立的读写连接
 pub struct Database {
     // 专职写入的连接（被独立的 Mutex 保护）
-    writer: Mutex<Connection>,
+    pub writer: Mutex<Connection>,
     // 专职读取的连接（被独立的 Mutex 保护）
-    reader: Mutex<Connection>,
+    pub reader: Mutex<Connection>,
 }
 
 impl Database {
@@ -33,6 +33,26 @@ impl Database {
         writer.execute_batch("PRAGMA journal_mode=WAL;")?;
         // 对于本地桌面应用，NORMAL 同步级别足够安全且速度极快
         writer.execute_batch("PRAGMA synchronous=NORMAL;")?;
+
+        writer.execute_batch(
+            "
+            -- 1. 创建主表
+            CREATE TABLE IF NOT EXISTS chunks (
+                chunk_id INTEGER PRIMARY KEY,
+                source_file_path TEXT NOT NULL,
+                file_name TEXT NOT NULL,
+                chunk_index INTEGER NOT NULL,
+                start_char_offset INTEGER NOT NULL,
+                end_char_offset INTEGER NOT NULL,
+                content TEXT NOT NULL,
+                prev_chunk_id INTEGER,
+                next_chunk_id INTEGER
+            );
+
+            -- 2. 创建索引 (如果不存在)
+            CREATE INDEX IF NOT EXISTS idx_chunks_source_file_path ON chunks(source_file_path);
+            ",
+        )?;
 
         let reader = Connection::open(db_path)?;
         // 开启 WAL 模式 (这是读写分离能生效的物理基础)
@@ -51,9 +71,11 @@ impl Database {
     // ================= 增 (Create) =================
 
     /// 3. 批量写入 Chunks (必须使用事务，否则 70 万条数据会写几个小时)
-    pub fn insert_chunks_batch(&self, chunks: &[ChunkMetadata], con: &Connection) -> Result<()> {
+    pub fn insert_chunks_batch(&self, chunks: &[ChunkMetadata]) -> Result<()> {
+        let conn = self.writer.lock().expect("Failed to lock database writer");
+
         // 开启事务 (unchecked_transaction 性能略高于 transaction，适合批量导入)
-        let tx = con.unchecked_transaction()?;
+        let tx = conn.unchecked_transaction()?;
 
         // 预编译 SQL 语句 (避免在循环中重复解析 SQL)
         {

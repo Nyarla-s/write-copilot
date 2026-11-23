@@ -2,10 +2,11 @@ use crate::data::db_sqlite::ChunkMetadata;
 use anyhow::Result;
 use log::info;
 use std::path::Path;
+use std::sync::Mutex;
 use tantivy::collector::TopDocs;
 use tantivy::query::QueryParser;
 use tantivy::schema::*;
-use tantivy::{Index, IndexWriter, ReloadPolicy, TantivyDocument};
+use tantivy::{Index, IndexReader, IndexWriter, ReloadPolicy, TantivyDocument};
 use tantivy_jieba::JiebaTokenizer;
 
 pub struct SchemaFields {
@@ -16,8 +17,9 @@ pub struct SchemaFields {
 
 pub struct TantivyEngine {
     pub index: Index,
-    pub writer: IndexWriter,
     pub fields: SchemaFields,
+    pub writer: Mutex<IndexWriter>,
+    pub reader: IndexReader,
 }
 
 impl TantivyEngine {
@@ -39,6 +41,11 @@ impl TantivyEngine {
 
         let writer = index.writer(heap_size_bytes)?;
 
+        let reader = index
+            .reader_builder()
+            .reload_policy(ReloadPolicy::OnCommitWithDelay) // 核心策略
+            .try_into()?;
+
         let fields = SchemaFields {
             chunk_id: schema.get_field("chunk_id")?,
             content: schema.get_field("content")?,
@@ -47,8 +54,9 @@ impl TantivyEngine {
 
         Ok(Self {
             index,
-            writer,
             fields,
+            writer: Mutex::new(writer),
+            reader,
         })
     }
 
@@ -76,7 +84,8 @@ impl TantivyEngine {
     }
 
     /// 批量写入 Chunks
-    pub fn add_chunks(&mut self, chunks: &[ChunkMetadata]) -> Result<(), tantivy::TantivyError> {
+    pub fn add_chunks(&self, chunks: &[ChunkMetadata]) -> Result<(), tantivy::TantivyError> {
+        let mut writer = self.writer.lock().expect("Failed to lock IndexWriter");
         for chunk in chunks {
             let mut doc = TantivyDocument::default();
 
@@ -84,14 +93,15 @@ impl TantivyEngine {
             doc.add_text(self.fields.content, &chunk.content);
             doc.add_text(self.fields.file_name, &chunk.file_name);
 
-            self.writer.add_document(doc)?;
+            writer.add_document(doc)?;
         }
         Ok(())
     }
 
     /// 提交写入
-    pub fn commit(&mut self) -> Result<(), tantivy::TantivyError> {
-        self.writer.commit()?;
+    pub fn commit(&self) -> Result<(), tantivy::TantivyError> {
+        let mut writer = self.writer.lock().expect("Failed to lock IndexWriter");
+        writer.commit()?;
         Ok(())
     }
     pub fn get_searcher(&self) -> Result<tantivy::Searcher> {
