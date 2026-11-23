@@ -12,10 +12,6 @@ pub struct SchemaFields {
     pub chunk_id: Field,
     pub content: Field,
     pub file_name: Field,
-    pub source_file_path: Field,
-    pub chunk_index: Field,
-    pub start_char_offset: Field,
-    pub end_char_offset: Field,
 }
 
 pub struct TantivyEngine {
@@ -30,7 +26,6 @@ impl TantivyEngine {
         index_path: &Path,
         heap_size_bytes: usize,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-
         let schema = Self::build_schema();
 
         let index = if index_path.exists() {
@@ -39,19 +34,15 @@ impl TantivyEngine {
             std::fs::create_dir_all(index_path)?;
             Index::create_in_dir(index_path, schema.clone())?
         };
-        
+
         index.tokenizers().register("jieba", JiebaTokenizer);
-        
+
         let writer = index.writer(heap_size_bytes)?;
 
         let fields = SchemaFields {
             chunk_id: schema.get_field("chunk_id")?,
             content: schema.get_field("content")?,
             file_name: schema.get_field("file_name")?,
-            source_file_path: schema.get_field("source_file_path")?,
-            chunk_index: schema.get_field("chunk_index")?,
-            start_char_offset: schema.get_field("start_char_offset")?,
-            end_char_offset: schema.get_field("end_char_offset")?,
         };
 
         Ok(Self {
@@ -61,29 +52,25 @@ impl TantivyEngine {
         })
     }
 
-    /// 构建索引 Schema
+    /// 构建极简的 Tantivy 索引 Schema
     fn build_schema() -> Schema {
         let mut schema_builder = Schema::builder();
-        
-        let string_options = TextOptions::default().set_stored();
-        schema_builder.add_text_field("chunk_id", string_options.clone());
-        schema_builder.add_text_field("source_file_path", string_options);
-        
+
+        // 1. 唯一主键 (必须存储，用于去 SQLite 捞数据)
+        let int_options = NumericOptions::default().set_indexed().set_stored();
+        schema_builder.add_u64_field("chunk_id", int_options);
+
+        // 2. 需要参与中文分词搜索的文本字段
         let text_options = TextOptions::default()
             .set_indexing_options(
                 TextFieldIndexing::default()
                     .set_tokenizer("jieba")
                     .set_index_option(IndexRecordOption::WithFreqsAndPositions),
             )
-            .set_stored(); // set_stored() 允许检索后直接取回原文，无需查 SQLite
+            .set_stored(); // 存储原文，用于前端直接高亮展示，省去一次 SQLite 查询
 
         schema_builder.add_text_field("content", text_options.clone());
         schema_builder.add_text_field("file_name", text_options);
-
-        let int_options = NumericOptions::default().set_indexed().set_stored();
-        schema_builder.add_u64_field("chunk_index", int_options.clone());
-        schema_builder.add_u64_field("start_char_offset", int_options.clone());
-        schema_builder.add_u64_field("end_char_offset", int_options);
 
         schema_builder.build()
     }
@@ -91,20 +78,11 @@ impl TantivyEngine {
     /// 批量写入 Chunks
     pub fn add_chunks(&mut self, chunks: &[ChunkMetadata]) -> Result<(), tantivy::TantivyError> {
         for chunk in chunks {
-
             let mut doc = TantivyDocument::default();
 
-            doc.add_text(self.fields.chunk_id, &chunk.chunk_id);
+            doc.add_u64(self.fields.chunk_id, chunk.chunk_id);
             doc.add_text(self.fields.content, &chunk.content);
             doc.add_text(self.fields.file_name, &chunk.file_name);
-            doc.add_text(self.fields.source_file_path, &chunk.source_file_path);
-
-            doc.add_u64(self.fields.chunk_index, chunk.chunk_index as u64);
-            doc.add_u64(
-                self.fields.start_char_offset,
-                chunk.start_char_offset as u64,
-            );
-            doc.add_u64(self.fields.end_char_offset, chunk.end_char_offset as u64);
 
             self.writer.add_document(doc)?;
         }
