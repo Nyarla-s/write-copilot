@@ -1,9 +1,10 @@
 use crate::data::db_sqlite::ChunkMetadata;
 use anyhow::{Result, bail};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use text_splitter::{ChunkConfig, TextSplitter};
-use uuid::Uuid;
 
+static ID_GENERATOR: AtomicU64 = AtomicU64::new(1);
 /// 将单个 TXT 文件切片并生成带有完整元数据的 ChunkMetadata 列表
 pub fn split_file_into_chunks(
     file_path: &Path,
@@ -28,7 +29,7 @@ pub fn split_file_into_chunks(
 
     for (index, chunk_index) in splitter.chunk_char_indices(&text).enumerate() {
         chunks_meta.push(ChunkMetadata {
-            chunk_id: Uuid::new_v4().to_string(),
+            chunk_id: ID_GENERATOR.fetch_add(1, Ordering::SeqCst),
             source_file_path: source_file_path.clone(),
             file_name: file_name.clone(),
             chunk_index: index,

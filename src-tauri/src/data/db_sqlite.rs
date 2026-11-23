@@ -7,16 +7,15 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChunkMetadata {
-    pub chunk_id: String,         // 唯一标识 (UUID)
-    pub source_file_path: String, // 原始 TXT 文件的绝对路径
-    pub file_name: String,        // 文件名 (如 "公司规章制度.txt")
-    pub chunk_index: usize,       // 该 Chunk 在文件中的序号 (0, 1, 2...)
-    pub start_char_offset: usize, // 在原文本中的起始字符偏移量
-    pub end_char_offset: usize,   // 结束字符偏移量
+    pub chunk_id: u64,
+    pub source_file_path: String,
+    pub file_name: String,
+    pub chunk_index: usize,
+    pub start_char_offset: usize,
+    pub end_char_offset: usize,
     pub content: String,
-    // 上下文指针 (用于"上下文窗口"扩展)
-    pub prev_chunk_id: Option<String>,
-    pub next_chunk_id: Option<String>,
+    pub prev_chunk_id: Option<u64>,
+    pub next_chunk_id: Option<u64>,
 }
 
 // 定义数据库管理器，包含独立的读写连接
@@ -66,15 +65,15 @@ impl Database {
 
             for chunk in chunks {
                 stmt.execute(params![
-                    chunk.chunk_id,
+                    chunk.chunk_id as i64,
                     chunk.source_file_path,
                     chunk.file_name,
-                    chunk.chunk_index as i64, // usize 转 i64 存入 SQLite
+                    chunk.chunk_index as i64,
                     chunk.start_char_offset as i64,
                     chunk.end_char_offset as i64,
                     chunk.content,
-                    chunk.prev_chunk_id,
-                    chunk.next_chunk_id,
+                    chunk.prev_chunk_id.map(|v| v as i64),
+                    chunk.next_chunk_id.map(|v| v as i64),
                 ])?;
             }
         }
@@ -115,15 +114,15 @@ impl Database {
         let chunks = stmt
             .query_map(params.as_slice(), |row| {
                 Ok(ChunkMetadata {
-                    chunk_id: row.get(0)?,
+                    chunk_id: row.get::<_, i64>(0)? as u64,
                     source_file_path: row.get(1)?,
                     file_name: row.get(2)?,
                     chunk_index: row.get::<_, i64>(3)? as usize, // i64 转回 usize
                     start_char_offset: row.get::<_, i64>(4)? as usize,
                     end_char_offset: row.get::<_, i64>(5)? as usize,
                     content: row.get(6)?,
-                    prev_chunk_id: row.get(7)?,
-                    next_chunk_id: row.get(8)?,
+                    prev_chunk_id: Some(row.get::<_, i64>(7)? as u64),
+                    next_chunk_id: Some(row.get::<_, i64>(8)? as u64),
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -145,15 +144,15 @@ impl Database {
         let chunks = stmt
             .query_map(params![file_path], |row| {
                 Ok(ChunkMetadata {
-                    chunk_id: row.get(0)?,
+                    chunk_id: row.get::<_, i64>(0)? as u64,
                     source_file_path: row.get(1)?,
                     file_name: row.get(2)?,
-                    chunk_index: row.get::<_, i64>(3)? as usize,
+                    chunk_index: row.get::<_, i64>(3)? as usize, // i64 转回 usize
                     start_char_offset: row.get::<_, i64>(4)? as usize,
                     end_char_offset: row.get::<_, i64>(5)? as usize,
                     content: row.get(6)?,
-                    prev_chunk_id: row.get(7)?,
-                    next_chunk_id: row.get(8)?,
+                    prev_chunk_id: Some(row.get::<_, i64>(7)? as u64),
+                    next_chunk_id: Some(row.get::<_, i64>(8)? as u64),
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
