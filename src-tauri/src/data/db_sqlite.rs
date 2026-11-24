@@ -4,26 +4,14 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ChunkMetadata {
-    pub chunk_id: u64,
-    pub source_file_path: String,
-    pub file_name: String,
-    pub chunk_index: usize,
-    pub start_char_offset: usize,
-    pub end_char_offset: usize,
-    pub content: String,
-    pub prev_chunk_id: Option<u64>,
-    pub next_chunk_id: Option<u64>,
-}
+use crate::data::structs::ChunkMetadata;
 
 // 定义数据库管理器，包含独立的读写连接
 pub struct Database {
     // 专职写入的连接（被独立的 Mutex 保护）
-    pub writer: Mutex<Connection>,
+    writer: Mutex<Connection>,
     // 专职读取的连接（被独立的 Mutex 保护）
-    pub reader: Mutex<Connection>,
+    reader: Mutex<Connection>,
 }
 
 impl Database {
@@ -111,7 +99,6 @@ impl Database {
     pub fn get_chunks_by_ids(
         &self,
         chunk_ids: &[String],
-        con: &Connection,
     ) -> Result<Vec<ChunkMetadata>> {
         if chunk_ids.is_empty() {
             return Ok(Vec::new());
@@ -124,8 +111,8 @@ impl Database {
              FROM chunks WHERE chunk_id IN ({})",
             placeholders.join(",")
         );
-
-        let mut stmt = con.prepare(&sql)?;
+        let conn = self.reader.lock().expect("Failed to lock database writer");
+        let mut stmt = conn.prepare(&sql)?;
 
         // 将 Vec<String> 转换为 rusqlite 需要的参数切片
         let params: Vec<&dyn rusqlite::types::ToSql> = chunk_ids

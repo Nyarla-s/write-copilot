@@ -1,4 +1,4 @@
-use crate::data::db_sqlite::ChunkMetadata;
+
 use anyhow::Result;
 use log::info;
 use std::path::Path;
@@ -8,18 +8,19 @@ use tantivy::query::QueryParser;
 use tantivy::schema::*;
 use tantivy::{Index, IndexReader, IndexWriter, ReloadPolicy, TantivyDocument};
 use tantivy_jieba::JiebaTokenizer;
+use crate::data::structs::ChunkMetadata;
 
 pub struct SchemaFields {
-    pub chunk_id: Field,
-    pub content: Field,
-    pub file_name: Field,
+    chunk_id: Field,
+    content: Field,
+    file_name: Field,
 }
 
 pub struct TantivyEngine {
-    pub index: Index,
-    pub fields: SchemaFields,
-    pub writer: Mutex<IndexWriter>,
-    pub reader: IndexReader,
+    index: Index,
+    fields: SchemaFields,
+    writer: Mutex<IndexWriter>,
+    reader: IndexReader,
 }
 
 impl TantivyEngine {
@@ -104,7 +105,8 @@ impl TantivyEngine {
         writer.commit()?;
         Ok(())
     }
-    pub fn get_searcher(&self) -> Result<tantivy::Searcher> {
+
+    fn get_searcher(&self) -> Result<tantivy::Searcher> {
         let reader = self
             .index
             .reader_builder()
@@ -117,10 +119,9 @@ impl TantivyEngine {
     /// 执行 BM25 关键词搜索, 返回 chunkid 和secore
     pub fn search(
         &self,
-        searcher: &tantivy::Searcher,
         query_str: &str,
         limit: usize,
-    ) -> Result<Vec<(String, f32)>, Box<dyn std::error::Error>> {
+    ) -> Result<Vec<(String, f32)>> {
         if query_str.trim().is_empty() {
             return Ok(vec![]);
         }
@@ -139,6 +140,7 @@ impl TantivyEngine {
             }
         };
 
+        let searcher = self.get_searcher()?;
         let collector = TopDocs::with_limit(limit);
         let top_docs = searcher.search(&query, &collector)?;
 

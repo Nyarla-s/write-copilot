@@ -4,3 +4,4 @@ mod file_reader;
 mod txt_tantivy;
 mod txt_usearch;
 mod txt_splitter;
+pub(crate) mod structs;

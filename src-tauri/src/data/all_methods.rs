@@ -1,9 +1,10 @@
-use crate::data::db_sqlite::{ChunkMetadata, Database};
+use crate::data::db_sqlite::Database;
 use crate::data::file_reader::find_dirs_with_extension;
 use crate::data::txt_splitter::split_file_into_chunks;
 use crate::data::txt_tantivy::TantivyEngine;
 use anyhow::Result;
 use log::{LevelFilter, error, info};
+use std::collections::HashMap;
 use std::error::Error;
 use std::fs;
 use std::path::PathBuf;
@@ -11,6 +12,7 @@ use std::sync::Arc;
 use tauri::State;
 use time::OffsetDateTime;
 use time::macros::format_description;
+use crate::data::structs::ChunkMetadata;
 
 pub struct DataState {
     pub(crate) db: Arc<Database>,
@@ -60,56 +62,6 @@ fn get_all_txt_file(root: &str) -> Vec<PathBuf> {
     find_dirs_with_extension(root, "txt")
 }
 
-// 🌟 这是一个普通的 Rust 业务函数
-pub fn save_file_bak(
-    root: &str,
-    db: Arc<Database>,
-    tan_engine: Arc<TantivyEngine>,
-) -> Result<(), String> {
-    let all_txt_file = get_all_txt_file(root);
-    info!(" 发现 {} 个 TXT 文件，开始处理...", all_txt_file.len());
-
-    for path in all_txt_file {
-        match split_file_into_chunks(&path, 600, 50) {
-            Ok(chunks) => {
-                if let Err(e) = db.insert_chunks_batch(&chunks) {
-                    error!(" SQLite 写入失败 {:?}: {}", path, e);
-                    continue;
-                }
-
-                if let Err(e) = tan_engine.add_chunks(&chunks) {
-                    error!(" Tantivy 写入失败 {:?}: {}", path, e);
-                    continue;
-                }
-            }
-            Err(e) => {
-                error!(" 文件切片失败 {:?}: {}", path, e);
-            }
-        }
-    }
-
-    info!("garbage_collect_files-------------------------------");
-
-    // 在 commit 之前，强制清理一下可能残留的未使用文件
-    // 如果这里报错，说明绝对有句柄没释放
-    let _ = tan_engine.writer.lock().unwrap().garbage_collect_files();
-
-    info!("commit-------------------------------");
-    // 🌟 必须处理 commit() 的返回值，将错误转换为 String
-    let res = tan_engine.commit();
-
-    let _ = match res {
-        Ok(_) => {},
-        Err(e) => {
-            error!("failed {} ", e);
-        }
-    };
-
-    info!("全部文件处理并提交完成！");
-    Ok(())
-}
-
-
 pub fn save_file(
     root: &str,
     db: Arc<Database>,
@@ -157,18 +109,13 @@ pub fn save_file(
 
     info!(
         "开始调用 TantivyEngine::commit: 已添加 chunks={}, 失败文件={}",
-        indexed_chunks,
-        failed_files
+        indexed_chunks, failed_files
     );
 
     let started = std::time::Instant::now();
 
     tan_engine.commit().map_err(|e| {
-        let message = format!(
-            "Tantivy 提交失败，耗时 {:?}: {}",
-            started.elapsed(),
-            e
-        );
+        let message = format!("Tantivy 提交失败，耗时 {:?}: {}", started.elapsed(), e);
         error!("{}", message);
         message
     })?;
@@ -176,12 +123,34 @@ pub fn save_file(
     info!("Tantivy 提交成功，耗时 {:?}", started.elapsed());
 
     if failed_files > 0 {
-        return Err(format!(
-            "提交已完成，但有 {} 个文件处理失败",
-            failed_files
-        ));
+        return Err(format!("提交已完成，但有 {} 个文件处理失败", failed_files));
     }
 
     info!("全部文件处理并提交完成！");
     Ok(())
+}
+
+pub fn search_in_txt(
+    key_word: &str,
+    db: Arc<Database>,
+    tan_engine: Arc<TantivyEngine>,
+) -> Result<Vec<(ChunkMetadata, f32)>> {
+    let search_results = tan_engine.search(key_word, 5)?;
+
+    // 1. 提取 keys 查数据库
+    let chunk_ids: Vec<String> = search_results.iter().map(|(id, _)| id.clone()).collect();
+    let chunks = db.get_chunks_by_ids(&chunk_ids)?;
+
+    let mut chunk_map: HashMap<String, ChunkMetadata> = chunks
+        .into_iter()
+        .map(|c| (c.chunk_id.to_string(), c))
+        .collect();
+
+    let result: Vec<(ChunkMetadata, f32)> = search_results
+        .into_iter()
+        // 处理 从 chunk_map 获取值为 option , 返回some 就返回值, 返回none 跳过
+        .filter_map(|(id, score)| chunk_map.remove(&id).map(|chunk| (chunk, score)))
+        .collect();
+
+    Ok(result)
 }

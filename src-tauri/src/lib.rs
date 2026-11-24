@@ -1,6 +1,7 @@
 mod data;
 
-use crate::data::all_methods::{DataState, init_data, save_file, setup_logger};
+use crate::data::all_methods::{DataState, init_data, save_file, search_in_txt, setup_logger};
+use crate::data::structs::ChunkMetadata;
 use log::{LevelFilter, error, info};
 use std::error::Error;
 use std::fs;
@@ -33,6 +34,18 @@ async fn set_work_dir(path: String, data_state: State<'_, DataState>) -> Result<
     Ok(res)
 }
 
+#[tauri::command]
+async fn search_in(
+    key_word: String,
+    data_state: State<'_, DataState>,
+) -> Result<Vec<(ChunkMetadata, f32)>, String> {
+    let db = data_state.db.clone();
+    let tan_engine = data_state.tantivy_engine.clone();
+    let res = search_in_txt(&key_word, db, tan_engine).map_err(|e| e.to_string())?;
+    info!("{:?}", res);
+    Ok(res)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -51,7 +64,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![greet, set_work_dir])
+        .invoke_handler(tauri::generate_handler![greet, set_work_dir, search_in])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

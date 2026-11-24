@@ -1,8 +1,8 @@
-use crate::data::db_sqlite::ChunkMetadata;
 use anyhow::{Result, bail};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use text_splitter::{ChunkConfig, TextSplitter};
+use crate::data::structs::ChunkMetadata;
 
 static ID_GENERATOR: AtomicU64 = AtomicU64::new(1);
 /// 将单个 TXT 文件切片并生成带有完整元数据的 ChunkMetadata 列表
