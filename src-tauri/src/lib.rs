@@ -39,6 +39,7 @@ async fn search_in(
     key_word: String,
     data_state: State<'_, DataState>,
 ) -> Result<Vec<(ChunkMetadata, f32)>, String> {
+    info!("Searching in: {}", key_word);
     let db = data_state.db.clone();
     let tan_engine = data_state.tantivy_engine.clone();
     let res = search_in_txt(&key_word, db, tan_engine).map_err(|e| e.to_string())?;

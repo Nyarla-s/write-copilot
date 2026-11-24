@@ -1,5 +1,6 @@
 use crate::data::db_sqlite::Database;
 use crate::data::file_reader::find_dirs_with_extension;
+use crate::data::structs::ChunkMetadata;
 use crate::data::txt_splitter::split_file_into_chunks;
 use crate::data::txt_tantivy::TantivyEngine;
 use anyhow::Result;
@@ -12,7 +13,6 @@ use std::sync::Arc;
 use tauri::State;
 use time::OffsetDateTime;
 use time::macros::format_description;
-use crate::data::structs::ChunkMetadata;
 
 pub struct DataState {
     pub(crate) db: Arc<Database>,
@@ -51,7 +51,7 @@ pub fn setup_logger() -> Result<(), Box<dyn Error>> {
                 message
             ))
         })
-        .level(LevelFilter::Debug)
+        .level(LevelFilter::Info)
         .chain(std::io::stdout())
         .chain(fern::log_file(log_file)?)
         .apply()?;

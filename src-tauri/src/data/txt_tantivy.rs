@@ -1,4 +1,4 @@
-
+use crate::data::structs::ChunkMetadata;
 use anyhow::Result;
 use log::info;
 use std::path::Path;
@@ -8,7 +8,6 @@ use tantivy::query::QueryParser;
 use tantivy::schema::*;
 use tantivy::{Index, IndexReader, IndexWriter, ReloadPolicy, TantivyDocument};
 use tantivy_jieba::JiebaTokenizer;
-use crate::data::structs::ChunkMetadata;
 
 pub struct SchemaFields {
     chunk_id: Field,
@@ -106,22 +105,16 @@ impl TantivyEngine {
         Ok(())
     }
 
-    fn get_searcher(&self) -> Result<tantivy::Searcher> {
-        let reader = self
-            .index
-            .reader_builder()
-            .reload_policy(ReloadPolicy::OnCommitWithDelay)
-            .try_into()?;
 
-        Ok(reader.searcher())
+    fn get_searcher(&self) -> Result<tantivy::Searcher> {
+        // 手动触发 reload，确保能看到最新的 commit 数据
+        self.reader.reload()?;
+        Ok(self.reader.searcher())
     }
 
     /// 执行 BM25 关键词搜索, 返回 chunkid 和secore
-    pub fn search(
-        &self,
-        query_str: &str,
-        limit: usize,
-    ) -> Result<Vec<(String, f32)>> {
+    pub fn search(&self, query_str: &str, limit: usize) -> Result<Vec<(String, f32)>> {
+
         if query_str.trim().is_empty() {
             return Ok(vec![]);
         }
@@ -129,6 +122,7 @@ impl TantivyEngine {
         let search_fields = vec![self.fields.content, self.fields.file_name];
 
         let query_parser = QueryParser::for_index(&self.index, search_fields);
+
 
         let query = match query_parser.parse_query(query_str) {
             Ok(q) => q,
@@ -143,16 +137,18 @@ impl TantivyEngine {
         let searcher = self.get_searcher()?;
         let collector = TopDocs::with_limit(limit);
         let top_docs = searcher.search(&query, &collector)?;
-
+        info!("doc length: {}", top_docs.len());
         let mut results = Vec::with_capacity(top_docs.len());
 
         for (score, doc_address) in top_docs {
             // 从 Searcher 中获取文档
             let doc: TantivyDocument = searcher.doc(doc_address)?;
 
+            info!("doc is : {:?}", doc);
+
             // 提取 chunk_id
             if let Some(value) = doc.get_first(self.fields.chunk_id) {
-                if let Some(chunk_id) = value.as_str() {
+                if let Some(chunk_id) = value.as_u64() {
                     results.push((chunk_id.to_string(), score));
                 }
             }

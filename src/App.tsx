@@ -17,8 +17,26 @@ import {
   ScrollArea,
   ActionIcon,
   Tooltip,
+  Card,
+  Loader,
 } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
+
+// 定义 ChunkMetadata 类型
+interface ChunkMetadata {
+  chunk_id: number;
+  source_file_path: string;
+  file_name: string;
+  chunk_index: number;
+  start_char_offset: number;
+  end_char_offset: number;
+  content: string;
+  prev_chunk_id: number | null;
+  next_chunk_id: number | null;
+}
+
+// 搜索结果类型
+type SearchResult = [ChunkMetadata, number];
 
 function App() {
   const [greetMsg, setGreetMsg] = useState("");
@@ -27,9 +45,31 @@ function App() {
   const [navbarOpened, { toggle: toggleNavbar }] = useDisclosure(true);
   const [asideOpened, { toggle: toggleAside }] = useDisclosure(true);
 
+  // 搜索相关状态
+  const [searchKeyword, setSearchKeyword] = useState("");
+  const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
+  const [isSearching, setIsSearching] = useState(false);
+
   async function greet() {
     setGreetMsg(await invoke("greet", { name }));
   }
+
+  // 搜索功能
+  const handleSearch = async () => {
+    if (!searchKeyword.trim()) return;
+    setIsSearching(true);
+    try {
+      const results = await invoke<SearchResult[]>("search_in", {
+        keyWord: searchKeyword,
+      });
+      setSearchResults(results);
+    } catch (e) {
+      console.error("搜索失败:", e);
+      setSearchResults([]);
+    } finally {
+      setIsSearching(false);
+    }
+  };
 
   const handleOpenFile = async () => {
     try {
@@ -188,28 +228,73 @@ function App() {
         </Paper>
       </AppShell.Main>
 
-      {/* 右侧列 - 信息面板 */}
+      {/* 右侧列 - 搜索面板 */}
       <AppShell.Aside p="md">
-        <ScrollArea flex={1}>
-          <Stack gap="sm">
-            <Title order={5}>信息面板</Title>
-            <Divider />
-            <Text size="sm" c="dimmed">
-              详情、设置和帮助信息将显示在此处。
-            </Text>
-            <Divider my="xs" />
-            <Text size="xs" c="dimmed">
-              统计
-            </Text>
-            <Paper p="sm" withBorder>
-              <Stack gap={4}>
-                <Text size="sm">字数：0</Text>
-                <Text size="sm">段落：0</Text>
-                <Text size="sm">阅读时长：0 分钟</Text>
-              </Stack>
-            </Paper>
-          </Stack>
-        </ScrollArea>
+        <Stack gap="sm" h="100%">
+          <Title order={5}>搜索</Title>
+          <Divider />
+
+          {/* 搜索输入框 */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleSearch();
+            }}
+          >
+            <Group gap="xs">
+              <TextInput
+                value={searchKeyword}
+                onChange={(e) => setSearchKeyword(e.currentTarget.value)}
+                placeholder="输入关键词..."
+                style={{ flex: 1 }}
+              />
+              <Button onClick={handleSearch} loading={isSearching}>
+                搜索
+              </Button>
+            </Group>
+          </form>
+
+          <Divider my="xs" />
+
+          {/* 搜索结果列表 */}
+          <Text size="xs" c="dimmed">
+            搜索结果 ({searchResults.length})
+          </Text>
+
+          {isSearching && (
+            <Group justify="center" py="md">
+              <Loader size="sm" />
+              <Text size="sm">搜索中...</Text>
+            </Group>
+          )}
+
+          <ScrollArea flex={1}>
+            <Stack gap="xs">
+              {searchResults.map(([chunk, score]) => (
+                <Card key={chunk.chunk_id} p="xs" withBorder radius="sm">
+                  <Stack gap={4}>
+                    <Group justify="space-between">
+                      <Text size="xs" c="dimmed" lineClamp={1}>
+                        {chunk.file_name}
+                      </Text>
+                      <Text size="xs" c="blue">
+                        {score.toFixed(2)}
+                      </Text>
+                    </Group>
+                    <Text size="sm" lineClamp={4}>
+                      {chunk.content}
+                    </Text>
+                  </Stack>
+                </Card>
+              ))}
+              {!isSearching && searchResults.length === 0 && (
+                <Text size="sm" c="dimmed" ta="center" py="md">
+                  暂无搜索结果
+                </Text>
+              )}
+            </Stack>
+          </ScrollArea>
+        </Stack>
       </AppShell.Aside>
     </AppShell>
   );
