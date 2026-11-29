@@ -1,0 +1,8 @@
+# .cargo/config.toml
+
+# 向构建脚本 (build.rs) 注入环境变量，强制 cc-rs 使用 clang-cl
+[env]
+CC = "clang-cl"
+CXX = "clang-cl"
+
+

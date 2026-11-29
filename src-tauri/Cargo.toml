@@ -42,7 +42,7 @@ tantivy-jieba ="0.11"
 walkdir = "2.5.1"
 candle-core ={ version = "0.11.1"}
 candle-transformers = "0.11.1"
-tokenizers = "0.19.1"
+tokenizers = { version = "0.19.1", default-features = false, features = ["http", "onig"] }
 candle-nn = "0.11.1"
 usearch = "2.26.6"
 # 用于解析 config.son
