@@ -5,3 +5,4 @@ mod txt_tantivy;
 mod txt_usearch;
 mod txt_splitter;
 pub(crate) mod structs;
+mod txt_embedding;

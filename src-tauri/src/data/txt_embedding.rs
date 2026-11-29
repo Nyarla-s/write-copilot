@@ -1,0 +1,126 @@
+use anyhow::Result;
+use candle_core::{DType, Device, Tensor};
+use candle_nn::VarBuilder;
+use candle_transformers::models::bert::{BertModel, Config};
+use std::path::Path;
+use tokenizers::Tokenizer;
+
+pub struct LocalCandleEngine {
+    model: BertModel,
+    tokenizer: Tokenizer,
+    device: Device,
+    hidden_size: usize,
+}
+
+impl LocalCandleEngine {
+    /// 🌟 核心：从本地目录加载模型 (绝不联网)
+    pub fn new(model_dir: &Path) -> Result<Self> {
+        // 1. 校验本地文件是否存在
+        let config_path = model_dir.join("config.json");
+        let tokenizer_path = model_dir.join("tokenizer.json");
+        let weights_path = model_dir.join("model.safetensors");
+
+        if !config_path.exists() || !tokenizer_path.exists() || !weights_path.exists() {
+            anyhow::bail!(
+                "❌ 模型文件缺失！请确保 {} 目录下包含 config.json, tokenizer.json 和 model.safetensors",
+                model_dir.display()
+            );
+        }
+
+        // 2. 加载配置 (Config)
+        let config_str = std::fs::read_to_string(&config_path)?;
+        // candle 的 Config 结构体兼容 HuggingFace 的 config.json 格式
+        let config: Config = serde_json::from_str(&config_str)?;
+        let hidden_size = config.hidden_size;
+
+        // 3. 加载分词器 (Tokenizer)
+        let tokenizer = Tokenizer::from_file(&tokenizer_path)
+            .map_err(|e| anyhow::anyhow!("加载 Tokenizer 失败: {}", e))?;
+
+        // 4. 初始化设备 (桌面端默认使用 CPU，如果有 NVIDIA GPU 可改为 Device::new_cuda(0)?)
+        let device = Device::Cpu;
+
+        // 5. 🌟 核心魔法：使用内存映射 (mmap) 加载 safetensors 权重
+        // 这不会把几个 GB 的模型一次性读入内存，而是映射到虚拟内存，用到哪块加载哪块，极其省内存！
+        let vb =
+            unsafe { VarBuilder::from_mmaped_safetensors(&[&weights_path], DType::F32, &device)? };
+
+        // 6. 实例化模型
+        let model = BertModel::load(vb, &config)?;
+
+        println!(
+            "✅ 本地 Candle 模型加载成功！(Hidden Size: {})",
+            hidden_size
+        );
+
+        Ok(Self {
+            model,
+            tokenizer,
+            device,
+            hidden_size,
+        })
+    }
+
+    /// 执行 Embedding 推理 (包含 Mean Pooling 和 L2 归一化)
+    pub fn encode_batch(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
+        if texts.is_empty() {
+            return Ok(vec![]);
+        }
+
+        // 1. Tokenize
+        let encodings = self
+            .tokenizer
+            .encode_batch(texts.to_vec(), true)
+            .map_err(|e| anyhow::anyhow!("Tokenize 失败: {}", e))?;
+
+        let batch_size = texts.len();
+        let max_len = encodings[0].get_ids().len();
+
+        // 2. 构建张量数据
+        let mut input_ids_vec = Vec::with_capacity(batch_size * max_len);
+        let mut attention_mask_vec = Vec::with_capacity(batch_size * max_len);
+        let mut token_type_ids_vec = Vec::with_capacity(batch_size * max_len);
+
+        for encoding in &encodings {
+            input_ids_vec.extend(encoding.get_ids().iter().map(|&x| x as i64));
+            attention_mask_vec.extend(encoding.get_attention_mask().iter().map(|&x| x as i64));
+            // bge 模型通常不需要区分 segment，全填 0 即可
+            token_type_ids_vec.extend(vec![0i64; max_len]);
+        }
+
+        // 3. 转换为 Candle Tensor
+        let input_ids = Tensor::from_vec(input_ids_vec, (batch_size, max_len), &self.device)?;
+        let attention_mask =
+            Tensor::from_vec(attention_mask_vec, (batch_size, max_len), &self.device)?;
+        let token_type_ids =
+            Tensor::from_vec(token_type_ids_vec, (batch_size, max_len), &self.device)?;
+
+        // 4. 模型前向传播 (Forward Pass)
+        let embeddings = self
+            .model
+            .forward(&input_ids, &token_type_ids, Some(&attention_mask))?;
+        // embeddings 形状: [batch_size, seq_len, hidden_size]
+
+        // 5. 🌟 后处理：Mean Pooling (平均池化)
+        // 将 attention_mask 扩展维度以便与 embeddings 相乘: [batch, seq, 1]
+        let mask = attention_mask.unsqueeze(2)?.to_dtype(DType::F32)?;
+        let masked_embeddings = embeddings.broadcast_mul(&mask)?;
+
+        // 沿序列长度 (dim=1) 求和
+        let sum_embeddings = masked_embeddings.sum(1)?;
+        let sum_mask = mask.sum(1)?;
+
+        // 求平均 (防止除以 0)
+        let sum_mask = sum_mask.clamp(1e-9, f32::INFINITY)?;
+        let mean_embeddings = sum_embeddings.broadcast_div(&sum_mask)?;
+
+        // 6. 🌟 后处理：L2 归一化
+        let norm = mean_embeddings.sqr()?.sum(1)?.sqrt()?.unsqueeze(1)?;
+        let normalized_embeddings = mean_embeddings.broadcast_div(&norm)?;
+
+        // 7. 提取为 Rust Vec<Vec<f32>>
+        let final_vecs: Vec<Vec<f32>> = normalized_embeddings.to_vec2()?;
+
+        Ok(final_vecs)
+    }
+}
