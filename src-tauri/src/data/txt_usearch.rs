@@ -140,4 +140,12 @@ impl UsearchEngine {
 
         Ok(output)
     }
+
+    /// 5. 重新加载索引 (用于 mmap 模式下感知磁盘上的新数据)
+    pub fn reload(&self) -> Result<()> {
+        let index = self.index.lock().expect("Failed to lock Usearch Index");
+        index.view(self.path.to_str().unwrap())?;
+        info!("向量索引已重新加载 {}", self.path.to_str().unwrap());
+        Ok(())
+    }
 }

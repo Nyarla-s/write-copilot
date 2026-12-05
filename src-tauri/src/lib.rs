@@ -21,11 +21,12 @@ async fn set_work_dir(path: String, data_state: State<'_, DataState>) -> Result<
     let tan_engine = data_state.tantivy_engine.clone();
     let embedding = data_state.embedding_engine.clone();
     let w_usearch = data_state.w_usearch_engine.clone();
+    let r_usearch = data_state.r_usearch_engine.clone();
 
     // 🌟 核心：必须用 spawn_blocking 包裹！
     let _ = tauri::async_runtime::spawn_blocking(move || {
         // 在后台线程中执行耗时的同步任务
-        save_file(&path, db, tan_engine, embedding, w_usearch)
+        save_file(&path, db, tan_engine, embedding, w_usearch, r_usearch)
     })
     .await
     .map_err(|e| format!("任务崩溃: {}", e));
@@ -41,8 +42,18 @@ async fn search_in(
     info!("Searching in: {}", key_word);
     let db = data_state.db.clone();
     let tan_engine = data_state.tantivy_engine.clone();
-    let res = search_in_txt(&key_word, db, tan_engine).map_err(|e| e.to_string())?;
-    info!("{:?}", res);
+    let embedding = data_state.embedding_engine.clone();
+    let r_usearch = data_state.r_usearch_engine.clone();
+
+    // 🌟 Query 向量化是重计算，必须用 spawn_blocking 包裹，避免卡住 async runtime
+    let res = tauri::async_runtime::spawn_blocking(move || {
+        search_in_txt(&key_word, db, tan_engine, embedding, r_usearch)
+    })
+    .await
+    .map_err(|e| format!("任务崩溃: {}", e))?
+    .map_err(|e| e.to_string())?;
+
+    info!("search_in 返回 {} 条结果", res.len());
     Ok(res)
 }
 

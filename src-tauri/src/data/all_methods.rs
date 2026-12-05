@@ -77,80 +77,14 @@ fn get_all_txt_file(root: &str) -> Vec<PathBuf> {
     find_dirs_with_extension(root, "txt")
 }
 
-// pub fn save_file(
-//     root: &str,
-//     db: Arc<Database>,
-//     tan_engine: Arc<TantivyEngine>,
-// ) -> Result<(), String> {
-//     let all_txt_file = get_all_txt_file(root);
-//     info!("发现 {} 个 TXT 文件，开始处理...", all_txt_file.len());
-//
-//     let mut indexed_chunks = 0usize;
-//     let mut failed_files = 0usize;
-//
-//     for path in all_txt_file {
-//         let chunks = match split_file_into_chunks(&path, 600, 50) {
-//             Ok(chunks) => chunks,
-//             Err(e) => {
-//                 failed_files += 1;
-//                 error!("文件切片失败 {:?}: {}", path, e);
-//                 continue;
-//             }
-//         };
-//
-//         if let Err(e) = db.insert_chunks_batch(&chunks) {
-//             failed_files += 1;
-//             error!("SQLite 写入失败 {:?}: {}", path, e);
-//             continue;
-//         }
-//
-//         let started = std::time::Instant::now();
-//
-//         if let Err(e) = tan_engine.add_chunks(&chunks) {
-//             failed_files += 1;
-//             error!("Tantivy 写入失败 {:?}: {}", path, e);
-//             continue;
-//         }
-//
-//         indexed_chunks += chunks.len();
-//
-//         info!(
-//             "Tantivy add_chunks 返回: 文件={:?}, chunks={}, 耗时={:?}",
-//             path,
-//             chunks.len(),
-//             started.elapsed()
-//         );
-//     }
-//
-//     info!(
-//         "开始调用 TantivyEngine::commit: 已添加 chunks={}, 失败文件={}",
-//         indexed_chunks, failed_files
-//     );
-//
-//     let started = std::time::Instant::now();
-//
-//     tan_engine.commit().map_err(|e| {
-//         let message = format!("Tantivy 提交失败，耗时 {:?}: {}", started.elapsed(), e);
-//         error!("{}", message);
-//         message
-//     })?;
-//
-//     info!("Tantivy 提交成功，耗时 {:?}", started.elapsed());
-//
-//     if failed_files > 0 {
-//         return Err(format!("提交已完成，但有 {} 个文件处理失败", failed_files));
-//     }
-//
-//     info!("全部文件处理并提交完成！");
-//     Ok(())
-// }
 
 pub fn save_file(
     root: &str,
     db: Arc<Database>,
     tan_engine: Arc<TantivyEngine>,
     embedding_engine: Arc<LocalCandleEngine>, // 🌟 新增：Embedding 引擎
-    usearch_engine: Arc<UsearchEngine>, // 🌟 新增：Usearch 引擎     // 🌟 新增：Usearch 索引保存的物理路径
+    w_usearch_engine: Arc<UsearchEngine>,     // 🌟 新增：Usearch 写入引擎
+    r_usearch_engine: Arc<UsearchEngine>,     // 🌟 新增：Usearch 读取引擎（用于 reload）
 ) -> Result<(), String> {
     let all_txt_file = get_all_txt_file(root);
     info!(
@@ -212,7 +146,7 @@ pub fn save_file(
         let chunk_ids: Vec<u64> = chunks.iter().map(|c| c.chunk_id).collect();
         let started_usearch = std::time::Instant::now();
 
-        if let Err(e) = usearch_engine.add_batch(&chunk_ids, &embeddings) {
+        if let Err(e) = w_usearch_engine.add_batch(&chunk_ids, &embeddings) {
             failed_files += 1;
             error!(" Usearch 写入失败 {:?}: {}", path, e);
             continue;
@@ -245,12 +179,20 @@ pub fn save_file(
     //  保存 Usearch 索引到磁盘
     let started_save = std::time::Instant::now();
 
-    usearch_engine.save().map_err(|e| {
+    w_usearch_engine.save().map_err(|e| {
         let message = format!("Usearch 保存失败: {}", e);
         error!("{}", message);
         message
     })?;
     info!("Usearch 保存成功，耗时 {:?}", started_save.elapsed());
+
+    // 🌟 重新加载读取引擎的 mmap 映射，让新入库的向量立即可被搜索到
+    r_usearch_engine.reload().map_err(|e| {
+        let message = format!("Usearch 读取引擎 reload 失败: {}", e);
+        error!("{}", message);
+        message
+    })?;
+    info!("Usearch 读取引擎 reload 成功");
 
     if failed_files > 0 {
         return Err(format!("处理已完成，但有 {} 个文件处理失败", failed_files));
@@ -260,15 +202,88 @@ pub fn save_file(
     Ok(())
 }
 
+/// BM25 (Tantivy) 召回条数
+const BM25_TOP_K: usize = 10;
+/// 向量 (Usearch) 召回条数
+const VECTOR_TOP_K: usize = 10;
+/// 融合权重：关键词命中
+const BM25_WEIGHT: f32 = 0.4;
+/// 融合权重：语义命中
+const VECTOR_WEIGHT: f32 = 0.6;
+
 pub fn search_in_txt(
     key_word: &str,
     db: Arc<Database>,
     tan_engine: Arc<TantivyEngine>,
+    embedding_engine: Arc<LocalCandleEngine>,
+    usearch_engine: Arc<UsearchEngine>,
 ) -> Result<Vec<(ChunkMetadata, f32)>> {
-    let search_results = tan_engine.search(key_word, 5)?;
+    let started = std::time::Instant::now();
 
-    // 1. 提取 keys 查数据库
-    let chunk_ids: Vec<String> = search_results.iter().map(|(id, _)| id.clone()).collect();
+    // 1. BM25 关键词检索（分数越大越相关）
+    let keyword_results = tan_engine.search(key_word, BM25_TOP_K)?;
+
+    // 2. Usearch 语义检索（返回 cosine distance，越小越相关）
+    //    向量化或检索失败时只降级为纯 BM25，不让整个搜索失败
+    let mut vector_results: Vec<(u64, f32)> = Vec::new();
+    if key_word.trim().is_empty() {
+        debug!("关键词为空，跳过 Usearch 语义检索");
+    } else {
+        let started_embed = std::time::Instant::now();
+        match embedding_engine.encode_batch(&[key_word]) {
+            Ok(mut embeddings) if !embeddings.is_empty() => {
+                let query_vector = embeddings.remove(0);
+                info!(
+                    "Query 向量化完成, 维度={}, 耗时={:?}",
+                    query_vector.len(),
+                    started_embed.elapsed()
+                );
+                match usearch_engine.search(&query_vector, VECTOR_TOP_K) {
+                    Ok(res) => vector_results = res,
+                    Err(e) => error!("Usearch 检索失败，降级为纯 BM25: {}", e),
+                }
+            }
+            Ok(_) => error!("Query 向量化结果为空，降级为纯 BM25"),
+            Err(e) => error!("Query 向量化失败，降级为纯 BM25: {}", e),
+        }
+    }
+
+    info!(
+        "关键词命中 {} 条，语义命中 {} 条",
+        keyword_results.len(),
+        vector_results.len()
+    );
+
+    // 3. 两路分数归一化后融合到同一个 chunk_id 上（双路命中会叠加）
+    let mut fused_scores: HashMap<String, f32> = HashMap::new();
+
+    // BM25 分数无上界，用本批最大值归一到 0~1
+    let max_bm25 = keyword_results
+        .iter()
+        .map(|(_, s)| *s)
+        .fold(0.0f32, f32::max);
+    for (id, score) in &keyword_results {
+        let normalized = if max_bm25 > 0.0 {
+            score / max_bm25
+        } else {
+            0.0
+        };
+        *fused_scores.entry(id.clone()).or_insert(0.0) += BM25_WEIGHT * normalized;
+    }
+
+    for (id, distance) in &vector_results {
+        // cos distance 理论范围 0~2，转相似度后裁剪到 0~1
+        let similarity = (1.0 - distance).clamp(0.0, 1.0);
+        *fused_scores.entry(id.to_string()).or_insert(0.0) += VECTOR_WEIGHT * similarity;
+    }
+
+    if fused_scores.is_empty() {
+        info!("两路检索均无结果");
+        return Ok(Vec::new());
+    }
+
+    // 4. 两路 id 合并后只查一次 SQLite
+    let chunk_ids: Vec<String> = fused_scores.keys().cloned().collect();
     let chunks = db.get_chunks_by_ids(&chunk_ids)?;
 
     let mut chunk_map: HashMap<String, ChunkMetadata> = chunks
@@ -276,11 +291,20 @@ pub fn search_in_txt(
         .map(|c| (c.chunk_id.to_string(), c))
         .collect();
 
-    let result: Vec<(ChunkMetadata, f32)> = search_results
+    // 5. 按融合分数降序输出
+    let mut result: Vec<(ChunkMetadata, f32)> = fused_scores
         .into_iter()
         // 处理 从 chunk_map 获取值为 option , 返回some 就返回值, 返回none 跳过
         .filter_map(|(id, score)| chunk_map.remove(&id).map(|chunk| (chunk, score)))
         .collect();
+
+    result.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+
+    info!(
+        "混合检索完成，返回 {} 条，总耗时 {:?}",
+        result.len(),
+        started.elapsed()
+    );
 
     Ok(result)
 }
