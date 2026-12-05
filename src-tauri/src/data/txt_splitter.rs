@@ -1,7 +1,9 @@
 use anyhow::Result;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
+use log::debug;
 use text_splitter::{ChunkConfig, TextSplitter};
+
 use crate::data::structs::ChunkMetadata;
 
 static ID_GENERATOR: AtomicU64 = AtomicU64::new(1);
@@ -11,6 +13,7 @@ pub fn split_file_into_chunks(
     target_size: usize,
     overlap: usize,
 ) -> Result<Vec<ChunkMetadata>> {
+    debug!("split_file_into_chunks start");
     // 1. 读取文件内容 (假设文件为 UTF-8 编码)
     let text = std::fs::read_to_string(file_path)?;
 
@@ -50,6 +53,8 @@ pub fn split_file_into_chunks(
             chunks_meta[i].next_chunk_id = Some(chunks_meta[i + 1].chunk_id.clone());
         }
     }
+
+    debug!("split_file_into_chunks end size {}", chunks_meta.len());
 
     Ok(chunks_meta)
 }

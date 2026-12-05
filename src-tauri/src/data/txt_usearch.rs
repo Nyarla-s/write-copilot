@@ -1,5 +1,5 @@
 use anyhow::Result;
-use log::info;
+use log::{debug, info};
 use std::path::Path;
 use std::sync::Mutex;
 use usearch::{Index, IndexOptions, MetricKind, ScalarKind};
@@ -69,6 +69,7 @@ impl UsearchEngine {
 
     /// 2. 批量添加向量数据
     pub fn add_batch(&self, chunk_ids: &[u64], vectors: &[Vec<f32>]) -> Result<()> {
+        debug!("Usearch add_batch start ");
         if chunk_ids.len() != vectors.len() {
             anyhow::bail!("IDs 和 Vectors 的数量不匹配！");
         }
@@ -89,12 +90,13 @@ impl UsearchEngine {
         for (id, vec) in chunk_ids.iter().zip(vectors.iter()) {
             index.add(*id, vec.as_slice())?;
         }
-
+        debug!("Usearch add_batch end ");
         Ok(())
     }
 
     /// 3. 将索引保存到磁盘 (持久化)
     pub fn save(&self, index_path: &Path) -> Result<()> {
+        debug!("usearch  save start ");
         let index = self.index.lock().expect("Failed to lock Usearch Index");
         index.save(index_path.to_str().unwrap())?;
         info!("💾 向量索引已保存至: {:?}", index_path);

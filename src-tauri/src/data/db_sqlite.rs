@@ -2,7 +2,7 @@ use anyhow::Result;
 use rusqlite::{Connection, params};
 use std::path::Path;
 use std::sync::Mutex;
-
+use log::debug;
 use crate::data::structs::ChunkMetadata;
 
 // 定义数据库管理器，包含独立的读写连接
@@ -59,6 +59,9 @@ impl Database {
 
     /// 3. 批量写入 Chunks (必须使用事务，否则 70 万条数据会写几个小时)
     pub fn insert_chunks_batch(&self, chunks: &[ChunkMetadata]) -> Result<()> {
+
+        debug!("Inserting chunks batch start");
+
         let conn = self.writer.lock().expect("Failed to lock database writer");
 
         // 开启事务 (unchecked_transaction 性能略高于 transaction，适合批量导入)
@@ -89,6 +92,9 @@ impl Database {
 
         // 提交事务，一次性刷盘
         tx.commit()?;
+
+        debug!("Inserting chunks batch end");
+
         Ok(())
     }
 

@@ -6,7 +6,7 @@ use crate::data::txt_splitter::split_file_into_chunks;
 use crate::data::txt_tantivy::TantivyEngine;
 use crate::data::txt_usearch::UsearchEngine;
 use anyhow::Result;
-use log::{LevelFilter, error, info};
+use log::{LevelFilter, debug, error, info};
 use std::collections::HashMap;
 use std::error::Error;
 use std::fs;
@@ -61,7 +61,7 @@ pub fn setup_logger() -> Result<(), Box<dyn Error>> {
                 message
             ))
         })
-        .level(LevelFilter::Info)
+        .level(LevelFilter::Debug)
         .chain(std::io::stdout())
         .chain(fern::log_file(log_file)?)
         .apply()?;
@@ -167,6 +167,8 @@ pub fn save_file(
             }
         };
 
+        debug!("chunks ready {} ", chunks.len());
+
         if chunks.is_empty() {
             continue;
         }
@@ -239,8 +241,8 @@ pub fn save_file(
     let started_save = std::time::Instant::now();
 
     let home = dirs_next::home_dir().unwrap().join(".writer-copilot");
-    fs::create_dir_all(&home).unwrap();
     let usearch_index_path = home.join("usearch_index");
+    fs::create_dir_all(&usearch_index_path).unwrap();
 
     usearch_engine.save(&usearch_index_path).map_err(|e| {
         let message = format!("Usearch 保存失败: {}", e);

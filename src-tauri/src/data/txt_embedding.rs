@@ -2,9 +2,12 @@ use anyhow::Result;
 use candle_core::{DType, Device, Tensor};
 use candle_nn::VarBuilder;
 use candle_transformers::models::bert::{BertModel, Config};
-use log::info;
+use log::{debug, info};
 use std::path::Path;
-use tokenizers::{Tokenizer, TruncationDirection, TruncationParams, TruncationStrategy};
+use tokenizers::{
+    PaddingDirection, PaddingStrategy, Tokenizer, TruncationDirection, TruncationParams,
+    TruncationStrategy,
+};
 
 pub struct LocalCandleEngine {
     model: BertModel,
@@ -38,9 +41,20 @@ impl LocalCandleEngine {
         let mut tokenizer = Tokenizer::from_file(&tokenizer_path)
             .map_err(|e| anyhow::anyhow!("加载 Tokenizer 失败: {}", e))?;
 
+        // 🌟 核心修复：配置 Padding 策略
+        let padding_params = tokenizers::PaddingParams {
+            strategy: PaddingStrategy::BatchLongest, // 自动对齐到当前 Batch 中最长的文本
+            direction: PaddingDirection::Right,      // 在右侧补 0
+            pad_to_multiple_of: None,
+            pad_id: 0, // 假设 pad_token_id 是 0 (bge 模型通常如此)
+            pad_type_id: 0,
+            pad_token: "[PAD]".to_string(),
+        };
+        tokenizer.with_padding(Some(padding_params));
+
         let truncation_params = TruncationParams {
             direction: TruncationDirection::Right,
-            max_length: 8192, // bge-m3 的最大支持长度
+            max_length: 512, // bge-m3 的最大支持长度
             strategy: TruncationStrategy::LongestFirst,
             stride: 0,
         };
@@ -69,6 +83,8 @@ impl LocalCandleEngine {
 
     /// 执行 Embedding 推理 (包含 Mean Pooling 和 L2 归一化)
     pub fn encode_batch(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
+        debug!("Embedding encode_batch start ");
+
         if texts.is_empty() {
             return Ok(vec![]);
         }
@@ -81,7 +97,7 @@ impl LocalCandleEngine {
 
         let batch_size = texts.len();
         let max_len = encodings[0].get_ids().len();
-
+        debug!("Embedding Tokenize end ");
         // 2. 构建张量数据
         let mut input_ids_vec = Vec::with_capacity(batch_size * max_len);
         let mut attention_mask_vec = Vec::with_capacity(batch_size * max_len);
@@ -93,20 +109,20 @@ impl LocalCandleEngine {
             // bge 模型通常不需要区分 segment，全填 0 即可
             token_type_ids_vec.extend(vec![0i64; max_len]);
         }
-
+        debug!("Embedding encoding end ");
         // 3. 转换为 Candle Tensor
         let input_ids = Tensor::from_vec(input_ids_vec, (batch_size, max_len), &self.device)?;
         let attention_mask =
             Tensor::from_vec(attention_mask_vec, (batch_size, max_len), &self.device)?;
         let token_type_ids =
             Tensor::from_vec(token_type_ids_vec, (batch_size, max_len), &self.device)?;
-
+        debug!("Embedding Candle Tensor end ");
         // 4. 模型前向传播 (Forward Pass)
         let embeddings = self
             .model
             .forward(&input_ids, &token_type_ids, Some(&attention_mask))?;
         // embeddings 形状: [batch_size, seq_len, hidden_size]
-
+        debug!("Embedding forward end ");
         // 5. 🌟 后处理：Mean Pooling (平均池化)
         // 将 attention_mask 扩展维度以便与 embeddings 相乘: [batch, seq, 1]
         let mask = attention_mask.unsqueeze(2)?.to_dtype(DType::F32)?;
@@ -119,14 +135,14 @@ impl LocalCandleEngine {
         // 求平均 (防止除以 0)
         let sum_mask = sum_mask.clamp(1e-9, f32::INFINITY)?;
         let mean_embeddings = sum_embeddings.broadcast_div(&sum_mask)?;
-
+        debug!("Embedding Mean Pooling end ");
         // 6. 🌟 后处理：L2 归一化
         let norm = mean_embeddings.sqr()?.sum(1)?.sqrt()?.unsqueeze(1)?;
         let normalized_embeddings = mean_embeddings.broadcast_div(&norm)?;
 
         // 7. 提取为 Rust Vec<Vec<f32>>
         let final_vecs: Vec<Vec<f32>> = normalized_embeddings.to_vec2()?;
-
+        debug!("Embedding encode_batch end size {} ", final_vecs.len());
         Ok(final_vecs)
     }
 }

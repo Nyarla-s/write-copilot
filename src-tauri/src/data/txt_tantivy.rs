@@ -1,6 +1,6 @@
 use crate::data::structs::ChunkMetadata;
 use anyhow::Result;
-use log::info;
+use log::{debug, info};
 use std::path::Path;
 use std::sync::Mutex;
 use tantivy::collector::TopDocs;
@@ -85,6 +85,9 @@ impl TantivyEngine {
 
     /// 批量写入 Chunks
     pub fn add_chunks(&self, chunks: &[ChunkMetadata]) -> Result<(), tantivy::TantivyError> {
+
+        debug!("tantivy Adding chunks start");
+
         let writer = self.writer.lock().expect("Failed to lock IndexWriter");
         for chunk in chunks {
             let mut doc = TantivyDocument::default();
@@ -95,13 +98,17 @@ impl TantivyEngine {
 
             writer.add_document(doc)?;
         }
+
+        debug!("tantivy Adding chunks end");
         Ok(())
     }
 
     /// 提交写入
     pub fn commit(&self) -> Result<(), tantivy::TantivyError> {
+        debug!("tantivy commit start ");
         let mut writer = self.writer.lock().expect("Failed to lock IndexWriter");
         writer.commit()?;
+        debug!("tantivy commit end ");
         Ok(())
     }
 
