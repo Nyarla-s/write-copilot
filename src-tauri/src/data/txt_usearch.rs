@@ -73,7 +73,7 @@ impl UsearchEngine {
             anyhow::bail!("IDs 和 Vectors 的数量不匹配！");
         }
 
-        let mut index = self.index.lock().expect("Failed to lock Usearch Index");
+        let index = self.index.lock().expect("Failed to lock Usearch Index");
 
         // 检查容量，如果不够则自动扩容
         let current_capacity = index.capacity();

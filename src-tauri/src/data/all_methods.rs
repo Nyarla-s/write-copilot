@@ -12,7 +12,6 @@ use std::error::Error;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
-use tauri::State;
 use time::OffsetDateTime;
 use time::macros::format_description;
 
@@ -30,7 +29,7 @@ pub fn init_data() -> DataState {
     let db_path = home.join("writer.db");
     let tantivy_path = home.join("tantivy");
     let embedding_path = home.join("embedd").join("bge-m3");
-    let rerank_path = home.join("embedd").join("rerank");
+    let _rerank_path = home.join("embedd").join("rerank");
     let usearch_path = home.join("usearch");
     DataState {
         db: Arc::from(Database::new(&db_path).unwrap()),

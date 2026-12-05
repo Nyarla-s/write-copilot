@@ -3,12 +3,8 @@ mod llm_cfg;
 
 use crate::data::all_methods::{DataState, init_data, save_file, search_in_txt, setup_logger};
 use crate::data::structs::ChunkMetadata;
-use log::{LevelFilter, error, info};
-use std::error::Error;
-use std::fs;
+use log::{error, info};
 use tauri::{Manager, State};
-use time::OffsetDateTime;
-use time::macros::format_description;
 
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 #[tauri::command]

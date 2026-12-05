@@ -1,9 +1,8 @@
-use anyhow::{Result, bail};
+use anyhow::Result;
 use rusqlite::{Connection, params};
 use std::path::Path;
 use std::sync::Mutex;
 
-use serde::{Deserialize, Serialize};
 use crate::data::structs::ChunkMetadata;
 
 // 定义数据库管理器，包含独立的读写连接

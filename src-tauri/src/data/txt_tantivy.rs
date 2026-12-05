@@ -85,7 +85,7 @@ impl TantivyEngine {
 
     /// 批量写入 Chunks
     pub fn add_chunks(&self, chunks: &[ChunkMetadata]) -> Result<(), tantivy::TantivyError> {
-        let mut writer = self.writer.lock().expect("Failed to lock IndexWriter");
+        let writer = self.writer.lock().expect("Failed to lock IndexWriter");
         for chunk in chunks {
             let mut doc = TantivyDocument::default();
 
