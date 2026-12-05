@@ -1,8 +1,5 @@
-# .cargo/config.toml
-
-# 向构建脚本 (build.rs) 注入环境变量，强制 cc-rs 使用 clang-cl
 [env]
-CC = "clang-cl"
-CXX = "clang-cl"
-
-
+CUDA_PATH             = "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v12.8"
+NVCC                  = "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v12.8\\bin\\nvcc.exe"
+CUDARC_CUDA_VERSION   = "12080"
+CUDA_COMPUTE_CAP      = "120"

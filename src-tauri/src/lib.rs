@@ -50,14 +50,14 @@ async fn search_in(
 pub fn run() {
     tauri::Builder::default()
         .setup(|app| {
-            app.manage(init_data());
-
             match setup_logger() {
                 Ok(_) => {}
                 Err(e) => {
                     error!("set log failed{}", e);
                 }
             };
+
+            app.manage(init_data());
 
             Ok(())
         })

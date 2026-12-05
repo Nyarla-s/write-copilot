@@ -1,6 +1,7 @@
 use anyhow::Result;
 use log::{debug, info};
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use usearch::{Index, IndexOptions, MetricKind, ScalarKind};
 
@@ -8,11 +9,13 @@ pub struct UsearchEngine {
     // 使用 Mutex 保护，因为 add 操作需要独占访问
     index: Mutex<Index>,
     dimensions: usize,
+    path: PathBuf,
 }
 
 impl UsearchEngine {
     /// 1. 初始化或加载索引
     pub fn new_for_search(index_path: &Path, dimensions: usize) -> Result<Self> {
+        debug!("new_for_search path {}", index_path.display());
         let options = IndexOptions {
             dimensions,
             metric: MetricKind::Cos,
@@ -22,6 +25,7 @@ impl UsearchEngine {
             expansion_search: 0,
             multi: false,
         };
+        debug!("Creating index directory: {:?}", index_path);
         let index = Index::new(&options)?;
 
         if index_path.exists() {
@@ -35,11 +39,13 @@ impl UsearchEngine {
         Ok(Self {
             index: Mutex::new(index),
             dimensions,
+            path: PathBuf::from(index_path),
         })
     }
 
     /// 用于“构建/导入阶段”的初始化 (完整加载到内存，支持写入)
     pub fn new_for_ingestion(index_path: &Path, dimensions: usize) -> Result<Self> {
+        debug!("new_for_ingestion path {}", index_path.display());
         let options = IndexOptions {
             dimensions,
             metric: MetricKind::Cos,
@@ -64,6 +70,7 @@ impl UsearchEngine {
         Ok(Self {
             index: Mutex::new(index),
             dimensions,
+            path: PathBuf::from(index_path),
         })
     }
 
@@ -95,11 +102,11 @@ impl UsearchEngine {
     }
 
     /// 3. 将索引保存到磁盘 (持久化)
-    pub fn save(&self, index_path: &Path) -> Result<()> {
-        debug!("usearch  save start ");
+    pub fn save(&self) -> Result<()> {
+        debug!("usearch  save start");
         let index = self.index.lock().expect("Failed to lock Usearch Index");
-        index.save(index_path.to_str().unwrap())?;
-        info!("💾 向量索引已保存至: {:?}", index_path);
+        index.save(self.path.to_str().unwrap())?;
+        info!("向量索引已保存至 {}", self.path.to_str().unwrap());
         Ok(())
     }
 

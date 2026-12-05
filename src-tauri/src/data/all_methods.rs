@@ -31,12 +31,17 @@ pub fn init_data() -> DataState {
     let embedding_path = home.join("embedd").join("bge-m3");
     let _rerank_path = home.join("embedd").join("rerank");
     let usearch_path = home.join("usearch");
+
+    let w_usearch_engine =
+        Arc::from(UsearchEngine::new_for_ingestion(&usearch_path, 1024).unwrap());
+    let r_usearch_engine = Arc::from(UsearchEngine::new_for_search(&usearch_path, 1024).unwrap());
+
     DataState {
         db: Arc::from(Database::new(&db_path).unwrap()),
         tantivy_engine: Arc::from(TantivyEngine::new(&tantivy_path, 100_000_000).unwrap()),
         embedding_engine: Arc::from(LocalCandleEngine::new(&embedding_path).unwrap()),
-        r_usearch_engine: Arc::from(UsearchEngine::new_for_search(&usearch_path, 1024).unwrap()),
-        w_usearch_engine: Arc::from(UsearchEngine::new_for_ingestion(&usearch_path, 1024).unwrap()),
+        w_usearch_engine,
+        r_usearch_engine,
     }
 }
 
@@ -240,11 +245,7 @@ pub fn save_file(
     //  保存 Usearch 索引到磁盘
     let started_save = std::time::Instant::now();
 
-    let home = dirs_next::home_dir().unwrap().join(".writer-copilot");
-    let usearch_index_path = home.join("usearch_index");
-    fs::create_dir_all(&usearch_index_path).unwrap();
-
-    usearch_engine.save(&usearch_index_path).map_err(|e| {
+    usearch_engine.save().map_err(|e| {
         let message = format!("Usearch 保存失败: {}", e);
         error!("{}", message);
         message

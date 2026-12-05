@@ -1,7 +1,7 @@
 use anyhow::Result;
 use candle_core::{DType, Device, Tensor};
 use candle_nn::VarBuilder;
-use candle_transformers::models::bert::{BertModel, Config};
+use candle_transformers::models::xlm_roberta::{Config, XLMRobertaModel};
 use log::{debug, info};
 use std::path::Path;
 use tokenizers::{
@@ -10,11 +10,13 @@ use tokenizers::{
 };
 
 pub struct LocalCandleEngine {
-    model: BertModel,
+    model: XLMRobertaModel,
     tokenizer: Tokenizer,
     device: Device,
     hidden_size: usize,
 }
+
+const MAX_BATCH_SIZE: usize = 16;
 
 impl LocalCandleEngine {
     /// 🌟 核心：从本地目录加载模型 (绝不联网)
@@ -46,7 +48,7 @@ impl LocalCandleEngine {
             strategy: PaddingStrategy::BatchLongest, // 自动对齐到当前 Batch 中最长的文本
             direction: PaddingDirection::Right,      // 在右侧补 0
             pad_to_multiple_of: None,
-            pad_id: 0, // 假设 pad_token_id 是 0 (bge 模型通常如此)
+            pad_id: 1, // 假设 pad_token_id 是 0 (bge 模型通常如此)
             pad_type_id: 0,
             pad_token: "[PAD]".to_string(),
         };
@@ -61,15 +63,14 @@ impl LocalCandleEngine {
         tokenizer.with_truncation(Some(truncation_params));
 
         // 4. 初始化设备 (桌面端默认使用 CPU，如果有 NVIDIA GPU 可改为 Device::new_cuda(0)?)
-        let device = Device::Cpu;
-
+        let device = Device::cuda_if_available(0).unwrap_or(Device::Cpu);
         // 5. 核心魔法：使用内存映射 (mmap) 加载 safetensors 权重
         // 这不会把几个 GB 的模型一次性读入内存，而是映射到虚拟内存，用到哪块加载哪块，极其省内存！
         let vb =
             unsafe { VarBuilder::from_mmaped_safetensors(&[&weights_path], DType::F32, &device)? };
 
         // 6. 实例化模型
-        let model = BertModel::load(vb, &config)?;
+        let model = XLMRobertaModel::new(&config, vb)?;
 
         info!("本地 Candle 模型加载成功！(Hidden Size: {})", hidden_size);
 
@@ -81,14 +82,43 @@ impl LocalCandleEngine {
         })
     }
 
-    /// 执行 Embedding 推理 (包含 Mean Pooling 和 L2 归一化)
+    /// 执行 Embedding 推理（自动分片，包含 Mean Pooling 和 L2 归一化）
     pub fn encode_batch(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
-        debug!("Embedding encode_batch start ");
+        debug!("Embedding encode_batch start, 总文本数: {}", texts.len());
 
         if texts.is_empty() {
             return Ok(vec![]);
         }
 
+        // 预先分配足够的容量，避免后续反复扩容
+        let mut all_embeddings = Vec::with_capacity(texts.len());
+
+        // 计算总批次数（向上取整），仅用于日志展示
+        let total_batches = (texts.len() + MAX_BATCH_SIZE - 1) / MAX_BATCH_SIZE;
+
+        // 🌟 核心：按 MAX_BATCH_SIZE 分片处理
+        for (batch_idx, batch_texts) in texts.chunks(MAX_BATCH_SIZE).enumerate() {
+            debug!(
+                "🧩 处理子批次 {}/{} ({} 个文本)...",
+                batch_idx + 1,
+                total_batches,
+                batch_texts.len()
+            );
+
+            // 处理单个小批次，并将结果合并到总结果中
+            let batch_embeddings = self.encode_single_batch(batch_texts)?;
+            all_embeddings.extend(batch_embeddings);
+        }
+
+        debug!(
+            "Embedding encode_batch end, 最终向量数量: {}",
+            all_embeddings.len()
+        );
+        Ok(all_embeddings)
+    }
+
+    /// 私有方法：处理单个小批次（不超过 MAX_BATCH_SIZE 个文本）
+    fn encode_single_batch(&self, texts: &[&str]) -> Result<Vec<Vec<f32>>> {
         // 1. Tokenize
         let encodings = self
             .tokenizer
@@ -97,7 +127,8 @@ impl LocalCandleEngine {
 
         let batch_size = texts.len();
         let max_len = encodings[0].get_ids().len();
-        debug!("Embedding Tokenize end ");
+        debug!("  Tokenize end, max_len = {}", max_len);
+
         // 2. 构建张量数据
         let mut input_ids_vec = Vec::with_capacity(batch_size * max_len);
         let mut attention_mask_vec = Vec::with_capacity(batch_size * max_len);
@@ -109,20 +140,31 @@ impl LocalCandleEngine {
             // bge 模型通常不需要区分 segment，全填 0 即可
             token_type_ids_vec.extend(vec![0i64; max_len]);
         }
-        debug!("Embedding encoding end ");
+        debug!("  encoding end");
+
         // 3. 转换为 Candle Tensor
         let input_ids = Tensor::from_vec(input_ids_vec, (batch_size, max_len), &self.device)?;
         let attention_mask =
             Tensor::from_vec(attention_mask_vec, (batch_size, max_len), &self.device)?;
         let token_type_ids =
             Tensor::from_vec(token_type_ids_vec, (batch_size, max_len), &self.device)?;
-        debug!("Embedding Candle Tensor end ");
+        debug!(" Candle Tensor end");
+
         // 4. 模型前向传播 (Forward Pass)
-        let embeddings = self
-            .model
-            .forward(&input_ids, &token_type_ids, Some(&attention_mask))?;
+        let t = std::time::Instant::now();
+        debug!("forward 开始 (batch_size = {})...", batch_size);
+
+        let embeddings = self.model.forward(
+            &input_ids,
+            &attention_mask,
+            &token_type_ids,
+            None,
+            None,
+            None,
+        )?;
         // embeddings 形状: [batch_size, seq_len, hidden_size]
-        debug!("Embedding forward end ");
+        debug!("forward 结束，耗时 {:?}", t.elapsed());
+
         // 5. 🌟 后处理：Mean Pooling (平均池化)
         // 将 attention_mask 扩展维度以便与 embeddings 相乘: [batch, seq, 1]
         let mask = attention_mask.unsqueeze(2)?.to_dtype(DType::F32)?;
@@ -135,14 +177,16 @@ impl LocalCandleEngine {
         // 求平均 (防止除以 0)
         let sum_mask = sum_mask.clamp(1e-9, f32::INFINITY)?;
         let mean_embeddings = sum_embeddings.broadcast_div(&sum_mask)?;
-        debug!("Embedding Mean Pooling end ");
+        debug!("  Mean Pooling end");
+
         // 6. 🌟 后处理：L2 归一化
         let norm = mean_embeddings.sqr()?.sum(1)?.sqrt()?.unsqueeze(1)?;
         let normalized_embeddings = mean_embeddings.broadcast_div(&norm)?;
 
         // 7. 提取为 Rust Vec<Vec<f32>>
         let final_vecs: Vec<Vec<f32>> = normalized_embeddings.to_vec2()?;
-        debug!("Embedding encode_batch end size {} ", final_vecs.len());
+        debug!("  当前批次向量数量: {}", final_vecs.len());
+
         Ok(final_vecs)
     }
 }

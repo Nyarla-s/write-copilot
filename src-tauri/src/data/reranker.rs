@@ -40,7 +40,7 @@ impl RerankEngine {
             stride: 0,
         }));
 
-        let device = Device::Cpu;
+        let device = Device::cuda_if_available(0).unwrap_or(Device::Cpu);
         let vb =
             unsafe { VarBuilder::from_mmaped_safetensors(&[&weights_path], DType::F32, &device)? };
 
@@ -122,7 +122,6 @@ impl RerankEngine {
                 let tt_ids = encoding.get_type_ids();
                 token_type_ids_vec.extend(tt_ids.iter().map(|&x| x as i64));
             }
-
 
             let input_ids =
                 Tensor::from_vec(input_ids_vec, (current_batch_size, max_len), &self.device)?;
