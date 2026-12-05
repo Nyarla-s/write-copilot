@@ -1,7 +1,7 @@
 use anyhow::Result;
+use log::info;
 use std::path::Path;
 use std::sync::Mutex;
-use log::info;
 use usearch::{Index, IndexOptions, MetricKind, ScalarKind};
 
 pub struct UsearchEngine {
@@ -12,26 +12,53 @@ pub struct UsearchEngine {
 
 impl UsearchEngine {
     /// 1. 初始化或加载索引
-    pub fn new(index_path: &Path, dimensions: usize) -> Result<Self> {
+    pub fn new_for_search(index_path: &Path, dimensions: usize) -> Result<Self> {
         let options = IndexOptions {
             dimensions,
-            metric: MetricKind::Cos, // 🌟 核心：使用余弦相似度 (Cosine Similarity)
-            quantization: ScalarKind::I8, // int8 量化减少内存占用
-            connectivity: 0,         // 0 表示使用默认的 HNSW 图连接度
+            metric: MetricKind::Cos,
+            quantization: ScalarKind::I8,
+            connectivity: 0,
             expansion_add: 0,
             expansion_search: 0,
             multi: false,
         };
-
         let index = Index::new(&options)?;
 
         if index_path.exists() {
-            // view (mmap) 加载索引 这不会把几个 GB 的索引读入内存，而是映射到虚拟内存，减少内存使用
-            info!("🔄 发现现有向量索引，使用 mmap 加载中...");
+            info!("搜索模式：使用 mmap 只读加载索引...");
             index.view(index_path.to_str().unwrap())?;
         } else {
-            info!("✨ 创建新的向量索引...");
+            info!("索引不存在，创建空索引...");
             index.reserve(100_000)?;
+        }
+
+        Ok(Self {
+            index: Mutex::new(index),
+            dimensions,
+        })
+    }
+
+    /// 用于“构建/导入阶段”的初始化 (完整加载到内存，支持写入)
+    pub fn new_for_ingestion(index_path: &Path, dimensions: usize) -> Result<Self> {
+        let options = IndexOptions {
+            dimensions,
+            metric: MetricKind::Cos,
+            quantization: ScalarKind::I8,
+            connectivity: 0,
+            expansion_add: 0,
+            expansion_search: 0,
+            multi: false,
+        };
+        let index = Index::new(&options)?;
+
+        if index_path.exists() {
+            info!("🛠️ 导入模式：将索引完整加载到内存以支持追加写入...");
+            // 🌟 核心修改：使用 load 而不是 view！
+            index.load(index_path.to_str().unwrap())?;
+        } else {
+            info!("✨ 创建新索引，预留 150 万条容量...");
+            // 对于 2GiB 数据，直接预留足够容量，避免中途扩容
+            index.reserve(1_500_000)?;
         }
 
         Ok(Self {
@@ -54,7 +81,7 @@ impl UsearchEngine {
         let needed_capacity = current_size + chunk_ids.len();
 
         if needed_capacity > current_capacity {
-            let new_capacity = (needed_capacity as f64 * 1.5) as usize; // 多预留 50% 空间
+            let new_capacity = needed_capacity + 100_000;
             index.reserve(new_capacity)?;
         }
 

@@ -6,3 +6,4 @@ mod txt_usearch;
 mod txt_splitter;
 pub(crate) mod structs;
 mod txt_embedding;
+mod reranker;

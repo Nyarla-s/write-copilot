@@ -1,4 +1,5 @@
 mod data;
+mod llm_cfg;
 
 use crate::data::all_methods::{DataState, init_data, save_file, search_in_txt, setup_logger};
 use crate::data::structs::ChunkMetadata;
@@ -22,11 +23,13 @@ async fn set_work_dir(path: String, data_state: State<'_, DataState>) -> Result<
 
     let db = data_state.db.clone();
     let tan_engine = data_state.tantivy_engine.clone();
+    let embedding = data_state.embedding_engine.clone();
+    let w_usearch = data_state.w_usearch_engine.clone();
 
     // 🌟 核心：必须用 spawn_blocking 包裹！
     let _ = tauri::async_runtime::spawn_blocking(move || {
         // 在后台线程中执行耗时的同步任务
-        save_file(&path, db, tan_engine)
+        save_file(&path, db, tan_engine, embedding, w_usearch)
     })
     .await
     .map_err(|e| format!("任务崩溃: {}", e));

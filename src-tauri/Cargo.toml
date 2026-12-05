@@ -45,6 +45,12 @@ candle-transformers = "0.11.1"
 tokenizers = { version = "0.19.1", default-features = false, features = ["http", "onig"] }
 candle-nn = "0.11.1"
 usearch = "2.26.6"
+reqwest = { version = "0.13.4", features = ["json"] }
+parking_lot = "0.12.5"
+toml_edit = { version = "0.22", features = ["serde"] }
+tokio = "1.54.1"
+toml = "0.8.23"
+
 # 用于解析 config.son
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

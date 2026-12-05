@@ -2,8 +2,9 @@ use anyhow::Result;
 use candle_core::{DType, Device, Tensor};
 use candle_nn::VarBuilder;
 use candle_transformers::models::bert::{BertModel, Config};
+use log::info;
 use std::path::Path;
-use tokenizers::Tokenizer;
+use tokenizers::{Tokenizer, TruncationDirection, TruncationParams, TruncationStrategy};
 
 pub struct LocalCandleEngine {
     model: BertModel,
@@ -22,7 +23,7 @@ impl LocalCandleEngine {
 
         if !config_path.exists() || !tokenizer_path.exists() || !weights_path.exists() {
             anyhow::bail!(
-                "❌ 模型文件缺失！请确保 {} 目录下包含 config.json, tokenizer.json 和 model.safetensors",
+                "模型文件缺失！请确保 {} 目录下包含 config.json, tokenizer.json 和 model.safetensors",
                 model_dir.display()
             );
         }
@@ -34,13 +35,21 @@ impl LocalCandleEngine {
         let hidden_size = config.hidden_size;
 
         // 3. 加载分词器 (Tokenizer)
-        let tokenizer = Tokenizer::from_file(&tokenizer_path)
+        let mut tokenizer = Tokenizer::from_file(&tokenizer_path)
             .map_err(|e| anyhow::anyhow!("加载 Tokenizer 失败: {}", e))?;
+
+        let truncation_params = TruncationParams {
+            direction: TruncationDirection::Right,
+            max_length: 8192, // bge-m3 的最大支持长度
+            strategy: TruncationStrategy::LongestFirst,
+            stride: 0,
+        };
+        tokenizer.with_truncation(Some(truncation_params));
 
         // 4. 初始化设备 (桌面端默认使用 CPU，如果有 NVIDIA GPU 可改为 Device::new_cuda(0)?)
         let device = Device::Cpu;
 
-        // 5. 🌟 核心魔法：使用内存映射 (mmap) 加载 safetensors 权重
+        // 5. 核心魔法：使用内存映射 (mmap) 加载 safetensors 权重
         // 这不会把几个 GB 的模型一次性读入内存，而是映射到虚拟内存，用到哪块加载哪块，极其省内存！
         let vb =
             unsafe { VarBuilder::from_mmaped_safetensors(&[&weights_path], DType::F32, &device)? };
@@ -48,10 +57,7 @@ impl LocalCandleEngine {
         // 6. 实例化模型
         let model = BertModel::load(vb, &config)?;
 
-        println!(
-            "✅ 本地 Candle 模型加载成功！(Hidden Size: {})",
-            hidden_size
-        );
+        info!("本地 Candle 模型加载成功！(Hidden Size: {})", hidden_size);
 
         Ok(Self {
             model,
