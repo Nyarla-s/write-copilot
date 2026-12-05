@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import "./App.css";
-import { openPath } from "@tauri-apps/plugin-opener";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   AppShell,
@@ -71,13 +70,7 @@ function App() {
     }
   };
 
-  const handleOpenFile = async () => {
-    try {
-      await openPath("G:\\tmp.txt");
-    } catch (e) {
-      console.error(e);
-    }
-  };
+
 
   const handleSelectDirectory = async () => {
     try {
@@ -154,11 +147,7 @@ function App() {
       <AppShell.Navbar p="md">
         <ScrollArea flex={1}>
           <Stack gap="sm">
-            <Title order={5}>文件列表</Title>
             <Divider />
-            <Button variant="light" fullWidth onClick={handleOpenFile}>
-              打开文件
-            </Button>
             <Button variant="light" fullWidth onClick={handleSelectDirectory}>
               选取目录
             </Button>
