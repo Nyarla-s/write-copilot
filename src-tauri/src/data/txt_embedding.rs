@@ -16,7 +16,7 @@ pub struct LocalCandleEngine {
     hidden_size: usize,
 }
 
-const MAX_BATCH_SIZE: usize = 16;
+const MAX_BATCH_SIZE: usize = 32;
 
 impl LocalCandleEngine {
     /// 🌟 核心：从本地目录加载模型 (绝不联网)

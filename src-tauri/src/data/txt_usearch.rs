@@ -1,6 +1,7 @@
 use anyhow::Result;
 use log::{debug, info};
 use std::fs;
+use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use usearch::{Index, IndexOptions, MetricKind, ScalarKind};
@@ -13,6 +14,19 @@ pub struct UsearchEngine {
 }
 
 impl UsearchEngine {
+
+    fn options(&self) -> IndexOptions {
+        IndexOptions {
+            dimensions: self.dimensions,
+            metric: MetricKind::Cos,
+            quantization: ScalarKind::I8,
+            connectivity: 0,
+            expansion_add: 0,
+            expansion_search: 0,
+            multi: false,
+        }
+    }
+
     /// 1. 初始化或加载索引
     pub fn new_for_search(index_path: &Path, dimensions: usize) -> Result<Self> {
         debug!("new_for_search path {}", index_path.display());
@@ -101,12 +115,54 @@ impl UsearchEngine {
         Ok(())
     }
 
-    /// 3. 将索引保存到磁盘 (持久化)
+
     pub fn save(&self) -> Result<()> {
         debug!("usearch  save start");
-        let index = self.index.lock().expect("Failed to lock Usearch Index");
-        index.save(self.path.to_str().unwrap())?;
-        info!("向量索引已保存至 {}", self.path.to_str().unwrap());
+
+        let temp_path = self.path.with_extension("usearch.tmp");
+
+        // 1. 如果临时文件已存在，先删掉
+        if temp_path.exists() {
+            fs::remove_file(&temp_path)?;
+        }
+
+        {
+            let mut guard = self.index.lock().expect("Failed to lock Usearch Index");
+            let inde = guard.deref();
+            inde.save(temp_path.to_str().unwrap())?;
+        }
+
+        // 3. 🌟 销毁旧 Index（用 replace 换出，旧值被 drop 释放 mmap 锁）
+        {
+            let mut guard = self.index.lock().expect("Failed to lock Usearch Index");
+
+            // 创建一个占位的空 Index（此时不能用 view，因为原文件还在）
+            let placeholder = Index::new(&self.options())?;
+
+            // 替换：旧 Index 被 move 出来，并在这里立即 drop
+            let old_index = std::mem::replace(&mut *guard, placeholder);
+            drop(old_index); // 释放 mmap 文件锁！
+
+            info!("🔓 旧索引已销毁，文件锁已释放");
+        } // guard 在这里释放
+
+
+        if self.path.exists() {
+            fs::remove_file(&self.path)
+                .map_err(|e| anyhow::anyhow!("删除旧索引失败: {}", e))?;
+        }
+        fs::rename(&temp_path, &self.path)
+            .map_err(|e| anyhow::anyhow!("重命名临时文件失败: {}", e))?;
+
+        // 5. 🌟 重新加载新索引（view 只读模式）
+        {
+            let mut guard = self.index.lock().expect("Failed to lock Usearch Index");
+            let new_index = Index::new(&self.options())?;
+            new_index.view(self.path.to_str().unwrap())?;
+            *guard = new_index;
+        }
+
+        info!("✅ 索引已安全保存并重新加载: {:?}", self.path);
         Ok(())
     }
 
