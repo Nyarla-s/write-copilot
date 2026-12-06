@@ -26,12 +26,14 @@ interface ChunkMetadata {
   chunk_id: number;
   source_file_path: string;
   file_name: string;
+  file_hash: string;
   chunk_index: number;
   start_char_offset: number;
   end_char_offset: number;
   content: string;
   prev_chunk_id: number | null;
   next_chunk_id: number | null;
+  embed: boolean;
 }
 
 // 搜索结果类型

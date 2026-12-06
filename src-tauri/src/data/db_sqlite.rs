@@ -28,16 +28,19 @@ impl Database {
                 chunk_id INTEGER PRIMARY KEY,
                 source_file_path TEXT NOT NULL,
                 file_name TEXT NOT NULL,
+                file_hash TEXT NOT NULL DEFAULT '',
                 chunk_index INTEGER NOT NULL,
                 start_char_offset INTEGER NOT NULL,
                 end_char_offset INTEGER NOT NULL,
                 content TEXT NOT NULL,
                 prev_chunk_id INTEGER,
-                next_chunk_id INTEGER
+                next_chunk_id INTEGER,
+                embed INTEGER NOT NULL DEFAULT 0
             );
 
             -- 2. 创建索引 (如果不存在)
             CREATE INDEX IF NOT EXISTS idx_chunks_source_file_path ON chunks(source_file_path);
+            CREATE INDEX IF NOT EXISTS idx_chunks_embed ON chunks(embed);
             ",
         )?;
 
@@ -71,8 +74,8 @@ impl Database {
         {
             let mut stmt = tx.prepare(
             "INSERT OR REPLACE INTO chunks
-            (chunk_id, source_file_path, file_name, chunk_index, start_char_offset, end_char_offset, content, prev_chunk_id, next_chunk_id)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"
+            (chunk_id, source_file_path, file_name, file_hash, chunk_index, start_char_offset, end_char_offset, content, prev_chunk_id, next_chunk_id, embed)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
         )?;
 
             for chunk in chunks {
@@ -80,12 +83,14 @@ impl Database {
                     chunk.chunk_id as i64,
                     chunk.source_file_path,
                     chunk.file_name,
+                    chunk.file_hash,
                     chunk.chunk_index as i64,
                     chunk.start_char_offset as i64,
                     chunk.end_char_offset as i64,
                     chunk.content,
                     chunk.prev_chunk_id.map(|v| v as i64),
                     chunk.next_chunk_id.map(|v| v as i64),
+                    chunk.embed as i32,
                 ])?;
             }
         }
@@ -112,7 +117,7 @@ impl Database {
         // 动态生成占位符: "?1, ?2, ?3..."
         let placeholders: Vec<String> = (1..=chunk_ids.len()).map(|i| format!("?{}", i)).collect();
         let sql = format!(
-            "SELECT chunk_id, source_file_path, file_name, chunk_index, start_char_offset, end_char_offset, content, prev_chunk_id, next_chunk_id
+            "SELECT chunk_id, source_file_path, file_name, file_hash, chunk_index, start_char_offset, end_char_offset, content, prev_chunk_id, next_chunk_id, embed
              FROM chunks WHERE chunk_id IN ({})",
             placeholders.join(",")
         );
@@ -131,12 +136,14 @@ impl Database {
                     chunk_id: row.get::<_, i64>(0)? as u64,
                     source_file_path: row.get(1)?,
                     file_name: row.get(2)?,
-                    chunk_index: row.get::<_, i64>(3)? as usize, // i64 转回 usize
-                    start_char_offset: row.get::<_, i64>(4)? as usize,
-                    end_char_offset: row.get::<_, i64>(5)? as usize,
-                    content: row.get(6)?,
-                    prev_chunk_id: Some(row.get::<_, i64>(7)? as u64),
-                    next_chunk_id: Some(row.get::<_, i64>(8)? as u64),
+                    file_hash: row.get(3)?,
+                    chunk_index: row.get::<_, i64>(4)? as usize, // i64 转回 usize
+                    start_char_offset: row.get::<_, i64>(5)? as usize,
+                    end_char_offset: row.get::<_, i64>(6)? as usize,
+                    content: row.get(7)?,
+                    prev_chunk_id: Some(row.get::<_, i64>(8)? as u64),
+                    next_chunk_id: Some(row.get::<_, i64>(9)? as u64),
+                    embed: row.get::<_, i32>(10)? != 0,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -151,7 +158,7 @@ impl Database {
         con: Connection,
     ) -> Result<Vec<ChunkMetadata>> {
         let mut stmt =con.prepare(
-            "SELECT chunk_id, source_file_path, file_name, chunk_index, start_char_offset, end_char_offset, content, prev_chunk_id, next_chunk_id
+            "SELECT chunk_id, source_file_path, file_name, file_hash, chunk_index, start_char_offset, end_char_offset, content, prev_chunk_id, next_chunk_id, embed
              FROM chunks WHERE source_file_path = ?1 ORDER BY chunk_index ASC"
         )?;
 
@@ -161,12 +168,14 @@ impl Database {
                     chunk_id: row.get::<_, i64>(0)? as u64,
                     source_file_path: row.get(1)?,
                     file_name: row.get(2)?,
-                    chunk_index: row.get::<_, i64>(3)? as usize, // i64 转回 usize
-                    start_char_offset: row.get::<_, i64>(4)? as usize,
-                    end_char_offset: row.get::<_, i64>(5)? as usize,
-                    content: row.get(6)?,
-                    prev_chunk_id: Some(row.get::<_, i64>(7)? as u64),
-                    next_chunk_id: Some(row.get::<_, i64>(8)? as u64),
+                    file_hash: row.get(3)?,
+                    chunk_index: row.get::<_, i64>(4)? as usize, // i64 转回 usize
+                    start_char_offset: row.get::<_, i64>(5)? as usize,
+                    end_char_offset: row.get::<_, i64>(6)? as usize,
+                    content: row.get(7)?,
+                    prev_chunk_id: Some(row.get::<_, i64>(8)? as u64),
+                    next_chunk_id: Some(row.get::<_, i64>(9)? as u64),
+                    embed: row.get::<_, i32>(10)? != 0,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
