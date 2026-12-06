@@ -78,14 +78,99 @@ fn get_all_txt_file(root: &str) -> Vec<PathBuf> {
 }
 
 
+/// 批量向量化并写入 Usearch 索引
+/// 这是一个耗时操作，适合在数据库保存完成后异步执行
+pub async fn embed_and_index_chunks(
+    chunks: Vec<ChunkMetadata>,
+    db: Arc<Database>,
+    embedding_engine: Arc<LocalCandleEngine>,
+    w_usearch_engine: Arc<UsearchEngine>,
+    r_usearch_engine: Arc<UsearchEngine>,
+) -> Result<(), String> {
+    if chunks.is_empty() {
+        info!("没有需要向量化的 chunks");
+        return Ok(());
+    }
+
+    info!("开始批量向量化 {} 个 chunks...", chunks.len());
+    let started_embed = std::time::Instant::now();
+    let chunks_count = chunks.len();
+
+    // 使用 spawn_blocking 执行 CPU 密集型的向量化任务
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        // 1. 提取纯文本引用
+        let texts: Vec<&str> = chunks.iter().map(|c| c.content.as_str()).collect();
+
+        // 2. 批量向量化
+        let embeddings = embedding_engine.encode_batch(&texts).map_err(|e| {
+            let message = format!("批量向量化失败: {}", e);
+            error!("{}", message);
+            message
+        })?;
+
+        // 3. 提取 chunk_id 列表
+        let chunk_ids: Vec<u64> = chunks.iter().map(|c| c.chunk_id).collect();
+
+        // 4. 写入 Usearch
+        let started_usearch = std::time::Instant::now();
+        w_usearch_engine.add_batch(&chunk_ids, &embeddings).map_err(|e| {
+            let message = format!("Usearch 批量写入失败: {}", e);
+            error!("{}", message);
+            message
+        })?;
+
+        info!(
+            "Usearch 批量写入完成，耗时 {:?}",
+            started_usearch.elapsed()
+        );
+
+        // 5. 保存 Usearch 索引到磁盘
+        let started_save = std::time::Instant::now();
+        w_usearch_engine.save().map_err(|e| {
+            let message = format!("Usearch 保存失败: {}", e);
+            error!("{}", message);
+            message
+        })?;
+        info!("Usearch 保存成功，耗时 {:?}", started_save.elapsed());
+
+        // 6. 重新加载读取引擎的 mmap 映射
+        r_usearch_engine.reload().map_err(|e| {
+            let message = format!("Usearch 读取引擎 reload 失败: {}", e);
+            error!("{}", message);
+            message
+        })?;
+        info!("Usearch 读取引擎 reload 成功");
+
+        // 7. 更新数据库中的 embed 状态为 true
+        let chunk_id_strings: Vec<String> = chunk_ids.iter().map(|id| id.to_string()).collect();
+        if let Err(e) = db.update_embed_status(&chunk_id_strings, true) {
+            error!("更新 embed 状态失败: {}", e);
+            // 不返回错误，因为向量化和索引已经成功
+        }
+
+        Ok::<(), String>(())
+    })
+    .await
+    .map_err(|e| format!("异步任务崩溃: {}", e))?;
+
+    match result {
+        Ok(()) => {
+            info!(
+                "批量向量化完成，共处理 {} 个 chunks，总耗时 {:?}",
+                chunks_count,
+                started_embed.elapsed()
+            );
+            Ok(())
+        }
+        Err(e) => Err(e),
+    }
+}
+
 pub fn save_file(
     root: &str,
     db: Arc<Database>,
     tan_engine: Arc<TantivyEngine>,
-    embedding_engine: Arc<LocalCandleEngine>, // 🌟 新增：Embedding 引擎
-    w_usearch_engine: Arc<UsearchEngine>,     // 🌟 新增：Usearch 写入引擎
-    r_usearch_engine: Arc<UsearchEngine>,     // 🌟 新增：Usearch 读取引擎（用于 reload）
-) -> Result<(), String> {
+) -> Result<Vec<ChunkMetadata>, String> {
     let all_txt_file = get_all_txt_file(root);
     info!(
         " 发现 {} 个 TXT 文件，开始全链路处理...",
@@ -94,6 +179,7 @@ pub fn save_file(
 
     let mut indexed_chunks = 0usize;
     let mut failed_files = 0usize;
+    let mut all_chunks: Vec<ChunkMetadata> = Vec::new();
 
     for path in all_txt_file {
         // 1. 文本切片
@@ -127,41 +213,16 @@ pub fn save_file(
             continue;
         }
 
-        // 4. 🌟 批量向量化 (Embedding)
-        // 提取纯文本引用，零拷贝
-        let texts: Vec<&str> = chunks.iter().map(|c| c.content.as_str()).collect();
-        let started_embed = std::time::Instant::now();
-
-        let embeddings = match embedding_engine.encode_batch(&texts) {
-            Ok(embs) => embs,
-            Err(e) => {
-                failed_files += 1;
-                error!("❌ 向量化失败 {:?}: {}", path, e);
-                continue;
-            }
-        };
-
-        // 5. 🌟 写入 Usearch (语义向量索引)
-        // 提取 u64 ID 列表
-        let chunk_ids: Vec<u64> = chunks.iter().map(|c| c.chunk_id).collect();
-        let started_usearch = std::time::Instant::now();
-
-        if let Err(e) = w_usearch_engine.add_batch(&chunk_ids, &embeddings) {
-            failed_files += 1;
-            error!(" Usearch 写入失败 {:?}: {}", path, e);
-            continue;
-        }
-
+        // 收集所有成功的 chunks，稍后统一向量化
+        all_chunks.extend(chunks.clone());
         indexed_chunks += chunks.len();
 
         // 🌟 详细的单文件性能日志
         info!(
-            "✅ 文件 {:?} 处理完成 ({} chunks) | Tantivy: {:?} | Embedding: {:?} | Usearch: {:?}",
+            "✅ 文件 {:?} 处理完成 ({} chunks) | Tantivy: {:?}",
             path.file_name().unwrap_or_default(),
             chunks.len(),
             started_tantivy.elapsed(),
-            started_embed.elapsed(),
-            started_usearch.elapsed()
         );
     }
 
@@ -176,30 +237,18 @@ pub fn save_file(
     })?;
     info!("💾 Tantivy 提交成功，耗时 {:?}", started_commit.elapsed());
 
-    //  保存 Usearch 索引到磁盘
-    let started_save = std::time::Instant::now();
-
-    w_usearch_engine.save().map_err(|e| {
-        let message = format!("Usearch 保存失败: {}", e);
-        error!("{}", message);
-        message
-    })?;
-    info!("Usearch 保存成功，耗时 {:?}", started_save.elapsed());
-
-    // 🌟 重新加载读取引擎的 mmap 映射，让新入库的向量立即可被搜索到
-    r_usearch_engine.reload().map_err(|e| {
-        let message = format!("Usearch 读取引擎 reload 失败: {}", e);
-        error!("{}", message);
-        message
-    })?;
-    info!("Usearch 读取引擎 reload 成功");
-
     if failed_files > 0 {
-        return Err(format!("处理已完成，但有 {} 个文件处理失败", failed_files));
+        return Err(format!(
+            "处理已完成，但有 {} 个文件处理失败",
+            failed_files
+        ));
     }
 
-    info!("全链路入库完成！共成功处理 {} 个 chunks", indexed_chunks);
-    Ok(())
+    info!(
+        "数据库入库完成！共成功处理 {} 个 chunks，等待向量化...",
+        indexed_chunks
+    );
+    Ok(all_chunks)
 }
 
 /// BM25 (Tantivy) 召回条数

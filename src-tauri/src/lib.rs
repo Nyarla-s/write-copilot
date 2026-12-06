@@ -1,7 +1,7 @@
 mod data;
 mod llm_cfg;
 
-use crate::data::all_methods::{DataState, init_data, save_file, search_in_txt, setup_logger};
+use crate::data::all_methods::{DataState, embed_and_index_chunks, init_data, save_file, search_in_txt, setup_logger};
 use crate::data::structs::ChunkMetadata;
 use log::{error, info};
 use tauri::{Manager, State};
@@ -23,13 +23,29 @@ async fn set_work_dir(path: String, data_state: State<'_, DataState>) -> Result<
     let w_usearch = data_state.w_usearch_engine.clone();
     let r_usearch = data_state.r_usearch_engine.clone();
 
-    // 🌟 核心：必须用 spawn_blocking 包裹！
-    let _ = tauri::async_runtime::spawn_blocking(move || {
-        // 在后台线程中执行耗时的同步任务
-        save_file(&path, db, tan_engine, embedding, w_usearch, r_usearch)
+    // 🌟 第一阶段：同步执行数据库保存（文本切片、SQLite、Tantivy）
+    let chunks = tauri::async_runtime::spawn_blocking({
+        let path = path.clone();
+        let db = db.clone();
+        let tan_engine = tan_engine.clone();
+        move || save_file(&path, db, tan_engine)
     })
     .await
-    .map_err(|e| format!("任务崩溃: {}", e));
+    .map_err(|e| format!("数据库保存任务崩溃: {}", e))?
+    .map_err(|e| {
+        error!("数据库保存失败: {}", e);
+        e
+    })?;
+
+    info!("数据库保存完成，共 {} 个 chunks 待向量化", chunks.len());
+
+    // 🌟 第二阶段：异步执行向量化和 Usearch 索引
+    // 使用 spawn 启动后台任务，不阻塞前端响应
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = embed_and_index_chunks(chunks, db, embedding, w_usearch, r_usearch).await {
+            error!("异步向量化任务失败: {}", e);
+        }
+    });
 
     Ok(res)
 }

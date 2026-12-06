@@ -182,4 +182,39 @@ impl Database {
 
         Ok(chunks)
     }
+
+    // ================= 改 (Update) =================
+
+    /// 6. 批量更新 chunks 的 embed 状态
+    pub fn update_embed_status(&self, chunk_ids: &[String], embed: bool) -> Result<()> {
+        if chunk_ids.is_empty() {
+            return Ok(());
+        }
+
+        debug!("Updating embed status for {} chunks", chunk_ids.len());
+
+        let conn = self.writer.lock().expect("Failed to lock database writer");
+
+        // 动态生成占位符
+        let placeholders: Vec<String> = (2..=chunk_ids.len() + 1).map(|i| format!("?{}", i)).collect();
+        let sql = format!(
+            "UPDATE chunks SET embed = ?1 WHERE chunk_id IN ({})",
+            placeholders.join(",")
+        );
+
+        let mut stmt = conn.prepare(&sql)?;
+
+        // 构建参数列表
+        let mut params_vec: Vec<&dyn rusqlite::types::ToSql> = Vec::with_capacity(chunk_ids.len() + 1);
+        let embed_value: i32 = if embed { 1 } else { 0 };
+        params_vec.push(&embed_value);
+        for id in chunk_ids {
+            params_vec.push(id);
+        }
+
+        stmt.execute(params_vec.as_slice())?;
+
+        debug!("Updated embed status for {} chunks", chunk_ids.len());
+        Ok(())
+    }
 }
