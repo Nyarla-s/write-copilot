@@ -188,9 +188,9 @@ pub async fn embed_and_index_chunks<R: Runtime>(
                 // 5. 保存 Usearch 索引到磁盘
                 let started_save = std::time::Instant::now();
                 
-                // 先让读取引擎重新加载，释放旧的 mmap 映射
-                r_usearch_engine.reload().map_err(|e| {
-                    let message = format!("Usearch 读取引擎 reload 失败: {}", e);
+                // 先销毁读取引擎，释放 mmap 文件锁，避免写入引擎保存时文件被锁定
+                r_usearch_engine.destroy().map_err(|e| {
+                    let message = format!("Usearch 读取引擎销毁失败: {}", e);
                     error!("{}", message);
                     message
                 })?;

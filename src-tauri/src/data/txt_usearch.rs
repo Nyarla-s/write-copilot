@@ -159,13 +159,40 @@ impl UsearchEngine {
             info!("🔓 旧索引已销毁，文件锁已释放");
         } // guard 在这里释放
 
-
+        // 4. 替换旧文件（使用 copy + remove 策略，避免文件锁问题）
+        // 先尝试直接覆盖（Windows 上 rename 不能覆盖已存在的文件）
         if self.path.exists() {
-            fs::remove_file(&self.path)
-                .map_err(|e| anyhow::anyhow!("删除旧索引失败: {}", e))?;
+            // 尝试复制临时文件到目标位置
+            let mut retry_count = 0;
+            let max_retries = 20;
+            let retry_delay = std::time::Duration::from_millis(1000);
+            
+            loop {
+                match fs::copy(&temp_path, &self.path) {
+                    Ok(_) => {
+                        info!("✅ 索引文件已更新");
+                        // 删除临时文件
+                        if let Err(e) = fs::remove_file(&temp_path) {
+                            debug!("删除临时文件失败: {}", e);
+                        }
+                        break;
+                    }
+                    Err(e) if retry_count < max_retries => {
+                        retry_count += 1;
+                        
+                        debug!("复制索引文件失败，重试 {}/{}: {}", retry_count, max_retries, e);
+                        std::thread::sleep(retry_delay);
+                    }
+                    Err(e) => {
+                        return Err(anyhow::anyhow!("复制索引文件失败（重试 {} 次后）: {}", max_retries, e));
+                    }
+                }
+            }
+        } else {
+            // 如果目标文件不存在，直接重命名
+            fs::rename(&temp_path, &self.path)
+                .map_err(|e| anyhow::anyhow!("重命名临时文件失败: {}", e))?;
         }
-        fs::rename(&temp_path, &self.path)
-            .map_err(|e| anyhow::anyhow!("重命名临时文件失败: {}", e))?;
 
         // 5. 🌟 重新加载新索引（使用 load 保持可写模式）
         {
@@ -212,9 +239,39 @@ impl UsearchEngine {
 
     /// 5. 重新加载索引 (用于 mmap 模式下感知磁盘上的新数据)
     pub fn reload(&self) -> Result<()> {
-        let index = self.index.lock().expect("Failed to lock Usearch Index");
-        index.view(self.path.to_str().unwrap())?;
+        // 如果文件不存在，跳过 reload
+        if !self.path.exists() {
+            debug!("索引文件不存在，跳过 reload: {:?}", self.path);
+            return Ok(());
+        }
+        
+        let mut guard = self.index.lock().expect("Failed to lock Usearch Index");
+        
+        // 先销毁旧索引，释放 mmap 文件锁
+        let placeholder = Index::new(&self.options())?;
+        let old_index = std::mem::replace(&mut *guard, placeholder);
+        drop(old_index);
+        
+        // 创建新的索引并 view
+        let new_index = Index::new(&self.options())?;
+        new_index.view(self.path.to_str().unwrap())?;
+        *guard = new_index;
+        
         info!("向量索引已重新加载 {}", self.path.to_str().unwrap());
+        Ok(())
+    }
+
+    /// 6. 销毁索引，释放 mmap 文件锁
+    /// 用于在写入引擎保存前，手动释放读取引擎持有的文件锁
+    pub fn destroy(&self) -> Result<()> {
+        let mut guard = self.index.lock().expect("Failed to lock Usearch Index");
+        
+        // 创建一个空的占位索引替换当前索引
+        let placeholder = Index::new(&self.options())?;
+        let old_index = std::mem::replace(&mut *guard, placeholder);
+        drop(old_index); // 立即释放 mmap 文件锁
+        
+        info!("🔓 索引已销毁，mmap 文件锁已释放: {:?}", self.path);
         Ok(())
     }
 }
