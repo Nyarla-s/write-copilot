@@ -217,4 +217,43 @@ impl Database {
         debug!("Updated embed status for {} chunks", chunk_ids.len());
         Ok(())
     }
+
+    // ================= 统计 (Count) =================
+
+    /// 7. 获取未向量化的 chunk 数量
+    pub fn get_unembedded_count(&self) -> Result<usize> {
+        let conn = self.reader.lock().expect("Failed to lock database reader");
+        let mut stmt = conn.prepare("SELECT COUNT(*) FROM chunks WHERE embed = 0")?;
+        let count: i64 = stmt.query_row([], |row| row.get(0))?;
+        Ok(count as usize)
+    }
+
+    /// 8. 分批获取未向量化的 chunks
+    pub fn get_unembedded_chunks(&self, limit: usize) -> Result<Vec<ChunkMetadata>> {
+        let conn = self.reader.lock().expect("Failed to lock database reader");
+        let mut stmt = conn.prepare(
+            "SELECT chunk_id, source_file_path, file_name, file_hash, chunk_index, start_char_offset, end_char_offset, content, prev_chunk_id, next_chunk_id, embed
+             FROM chunks WHERE embed = 0 ORDER BY chunk_id ASC LIMIT ?1"
+        )?;
+
+        let chunks = stmt
+            .query_map(params![limit as i64], |row| {
+                Ok(ChunkMetadata {
+                    chunk_id: row.get::<_, i64>(0)? as u64,
+                    source_file_path: row.get(1)?,
+                    file_name: row.get(2)?,
+                    file_hash: row.get(3)?,
+                    chunk_index: row.get::<_, i64>(4)? as usize,
+                    start_char_offset: row.get::<_, i64>(5)? as usize,
+                    end_char_offset: row.get::<_, i64>(6)? as usize,
+                    content: row.get(7)?,
+                    prev_chunk_id: row.get::<_, Option<i64>>(8)?.map(|v| v as u64),
+                    next_chunk_id: row.get::<_, Option<i64>>(9)?.map(|v| v as u64),
+                    embed: row.get::<_, i32>(10)? != 0,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+
+        Ok(chunks)
+    }
 }

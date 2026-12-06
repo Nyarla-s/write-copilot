@@ -12,6 +12,7 @@ use std::error::Error;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
+use tauri::{Emitter, Runtime};
 use time::OffsetDateTime;
 use time::macros::format_description;
 
@@ -80,110 +81,226 @@ fn get_all_txt_file(root: &str) -> Vec<PathBuf> {
 
 /// 批量向量化并写入 Usearch 索引
 /// 这是一个耗时操作，适合在数据库保存完成后异步执行
-pub async fn embed_and_index_chunks(
-    chunks: Vec<ChunkMetadata>,
+/// 从数据库中分批获取 embed=false 的 chunks，每批 32 个
+pub async fn embed_and_index_chunks<R: Runtime>(
     db: Arc<Database>,
     embedding_engine: Arc<LocalCandleEngine>,
     w_usearch_engine: Arc<UsearchEngine>,
     r_usearch_engine: Arc<UsearchEngine>,
+    app: &tauri::AppHandle<R>,
 ) -> Result<(), String> {
-    if chunks.is_empty() {
+    const BATCH_SIZE: usize = 32;
+
+    // 获取未向量化的 chunk 总数（作为进度条的总数）
+    let total_unembedded = db.get_unembedded_count().map_err(|e| {
+        let message = format!("获取未向量化数量失败: {}", e);
+        error!("{}", message);
+        message
+    })?;
+
+    if total_unembedded == 0 {
         info!("没有需要向量化的 chunks");
         return Ok(());
     }
 
-    info!("开始批量向量化 {} 个 chunks...", chunks.len());
+    info!("开始批量向量化，共 {} 个 chunks，每批 {} 个...", total_unembedded, BATCH_SIZE);
     let started_embed = std::time::Instant::now();
-    let chunks_count = chunks.len();
+    let mut processed_count = 0;
 
-    // 使用 spawn_blocking 执行 CPU 密集型的向量化任务
-    let result = tauri::async_runtime::spawn_blocking(move || {
-        // 1. 提取纯文本引用
-        let texts: Vec<&str> = chunks.iter().map(|c| c.content.as_str()).collect();
+    // 发送向量化开始进度
+    let _ = app.emit("embed-progress", serde_json::json!({
+        "phase": "start",
+        "current": 0,
+        "total": total_unembedded,
+        "message": format!("开始向量化 {} 个 chunks", total_unembedded)
+    }));
 
-        // 2. 批量向量化
-        let embeddings = embedding_engine.encode_batch(&texts).map_err(|e| {
-            let message = format!("批量向量化失败: {}", e);
+    // 循环分批处理
+    loop {
+        debug!("start chunk embed");
+        // 从数据库获取一批未向量化的 chunks
+        let chunks = db.get_unembedded_chunks(BATCH_SIZE).map_err(|e| {
+            let message = format!("获取未向量化 chunks 失败: {}", e);
             error!("{}", message);
             message
         })?;
 
-        // 3. 提取 chunk_id 列表
-        let chunk_ids: Vec<u64> = chunks.iter().map(|c| c.chunk_id).collect();
-
-        // 4. 写入 Usearch
-        let started_usearch = std::time::Instant::now();
-        w_usearch_engine.add_batch(&chunk_ids, &embeddings).map_err(|e| {
-            let message = format!("Usearch 批量写入失败: {}", e);
-            error!("{}", message);
-            message
-        })?;
-
-        info!(
-            "Usearch 批量写入完成，耗时 {:?}",
-            started_usearch.elapsed()
-        );
-
-        // 5. 保存 Usearch 索引到磁盘
-        let started_save = std::time::Instant::now();
-        w_usearch_engine.save().map_err(|e| {
-            let message = format!("Usearch 保存失败: {}", e);
-            error!("{}", message);
-            message
-        })?;
-        info!("Usearch 保存成功，耗时 {:?}", started_save.elapsed());
-
-        // 6. 重新加载读取引擎的 mmap 映射
-        r_usearch_engine.reload().map_err(|e| {
-            let message = format!("Usearch 读取引擎 reload 失败: {}", e);
-            error!("{}", message);
-            message
-        })?;
-        info!("Usearch 读取引擎 reload 成功");
-
-        // 7. 更新数据库中的 embed 状态为 true
-        let chunk_id_strings: Vec<String> = chunk_ids.iter().map(|id| id.to_string()).collect();
-        if let Err(e) = db.update_embed_status(&chunk_id_strings, true) {
-            error!("更新 embed 状态失败: {}", e);
-            // 不返回错误，因为向量化和索引已经成功
+        if chunks.is_empty() {
+            info!("所有 chunks 已处理完成");
+            break;
         }
 
-        Ok::<(), String>(())
-    })
-    .await
-    .map_err(|e| format!("异步任务崩溃: {}", e))?;
+        let batch_size = chunks.len();
+        info!("获取到 {} 个未向量化的 chunks，开始处理...", batch_size);
 
-    match result {
-        Ok(()) => {
-            info!(
-                "批量向量化完成，共处理 {} 个 chunks，总耗时 {:?}",
-                chunks_count,
-                started_embed.elapsed()
-            );
-            Ok(())
+        // 使用 spawn_blocking 执行 CPU 密集型的向量化任务
+        let result = tauri::async_runtime::spawn_blocking({
+            let db = db.clone();
+            let app = app.clone();
+            let embedding_engine = embedding_engine.clone();
+            let w_usearch_engine = w_usearch_engine.clone();
+            let r_usearch_engine = r_usearch_engine.clone();
+            let total_unembedded = total_unembedded;
+            let processed_count = processed_count;
+            move || {
+                // 1. 提取纯文本引用
+                let texts: Vec<&str> = chunks.iter().map(|c| c.content.as_str()).collect();
+
+                // 发送向量化中进度
+                let _ = app.emit("embed-progress", serde_json::json!({
+                    "phase": "embedding",
+                    "current": processed_count,
+                    "total": total_unembedded,
+                    "message": format!("正在向量化 {}/{}...", processed_count, total_unembedded)
+                }));
+
+                // 2. 批量向量化
+                let embeddings = embedding_engine.encode_batch(&texts).map_err(|e| {
+                    let message = format!("批量向量化失败: {}", e);
+                    error!("{}", message);
+                    message
+                })?;
+
+                // 发送向量化完成进度
+                let _ = app.emit("embed-progress", serde_json::json!({
+                    "phase": "embedding_done",
+                    "current": processed_count + batch_size,
+                    "total": total_unembedded,
+                    "message": format!("向量化完成 {}/{}，正在写入索引...", processed_count + batch_size, total_unembedded)
+                }));
+
+                // 3. 提取 chunk_id 列表
+                let chunk_ids: Vec<u64> = chunks.iter().map(|c| c.chunk_id).collect();
+
+                // 4. 写入 Usearch
+                let started_usearch = std::time::Instant::now();
+                w_usearch_engine.add_batch(&chunk_ids, &embeddings).map_err(|e| {
+                    let message = format!("Usearch 批量写入失败: {}", e);
+                    error!("{}", message);
+                    message
+                })?;
+
+                info!(
+                    "Usearch 批量写入完成，耗时 {:?}",
+                    started_usearch.elapsed()
+                );
+
+                // 5. 保存 Usearch 索引到磁盘
+                let started_save = std::time::Instant::now();
+                
+                // 先让读取引擎重新加载，释放旧的 mmap 映射
+                r_usearch_engine.reload().map_err(|e| {
+                    let message = format!("Usearch 读取引擎 reload 失败: {}", e);
+                    error!("{}", message);
+                    message
+                })?;
+                
+                w_usearch_engine.save().map_err(|e| {
+                    let message = format!("Usearch 保存失败: {}", e);
+                    error!("{}", message);
+                    message
+                })?;
+                info!("Usearch 保存成功，耗时 {:?}", started_save.elapsed());
+
+                // 6. 重新加载读取引擎的 mmap 映射
+                r_usearch_engine.reload().map_err(|e| {
+                    let message = format!("Usearch 读取引擎 reload 失败: {}", e);
+                    error!("{}", message);
+                    message
+                })?;
+                info!("Usearch 读取引擎 reload 成功");
+
+                // 7. 更新数据库中的 embed 状态为 true
+                let chunk_id_strings: Vec<String> = chunk_ids.iter().map(|id| id.to_string()).collect();
+                if let Err(e) = db.update_embed_status(&chunk_id_strings, true) {
+                    error!("更新 embed 状态失败: {}", e);
+                    // 不返回错误，因为向量化和索引已经成功
+                }
+
+                // 发送更新状态进度
+                let _ = app.emit("embed-progress", serde_json::json!({
+                    "phase": "updating_status",
+                    "current": processed_count + batch_size,
+                    "total": total_unembedded,
+                    "message": format!("正在更新数据库状态 {}/{}...", processed_count + batch_size, total_unembedded)
+                }));
+
+                Ok::<usize, String>(batch_size)
+            }
+        })
+        .await
+        .map_err(|e| format!("异步任务崩溃: {}", e))?;
+
+        match result {
+            Ok(batch_processed) => {
+                processed_count += batch_processed;
+                info!("本批处理完成，累计处理 {}/{}", processed_count, total_unembedded);
+            }
+            Err(e) => {
+                // 发送失败进度
+                let _ = app.emit("embed-progress", serde_json::json!({
+                    "phase": "error",
+                    "current": processed_count,
+                    "total": total_unembedded,
+                    "message": format!("向量化失败: {}", e)
+                }));
+                return Err(e);
+            }
         }
-        Err(e) => Err(e),
     }
+
+    // 发送完成进度
+    let _ = app.emit("embed-progress", serde_json::json!({
+        "phase": "complete",
+        "current": processed_count,
+        "total": total_unembedded,
+        "message": format!("向量化完成！共处理 {} 个 chunks", processed_count)
+    }));
+
+    info!(
+        "批量向量化完成，共处理 {} 个 chunks，总耗时 {:?}",
+        processed_count,
+        started_embed.elapsed()
+    );
+    Ok(())
 }
 
-pub fn save_file(
+pub fn save_file<R: Runtime>(
     root: &str,
     db: Arc<Database>,
     tan_engine: Arc<TantivyEngine>,
+    app: &tauri::AppHandle<R>,
 ) -> Result<Vec<ChunkMetadata>, String> {
     let all_txt_file = get_all_txt_file(root);
+    let total_files = all_txt_file.len();
     info!(
         " 发现 {} 个 TXT 文件，开始全链路处理...",
-        all_txt_file.len()
+        total_files
     );
+
+    // 发送初始进度
+    let _ = app.emit("save-progress", serde_json::json!({
+        "phase": "start",
+        "current": 0,
+        "total": total_files,
+        "message": format!("开始处理 {} 个文件", total_files)
+    }));
 
     let mut indexed_chunks = 0usize;
     let mut failed_files = 0usize;
     let mut all_chunks: Vec<ChunkMetadata> = Vec::new();
 
-    for path in all_txt_file {
+    for (index, path) in all_txt_file.iter().enumerate() {
+        // 发送当前文件处理进度
+        let _ = app.emit("save-progress", serde_json::json!({
+            "phase": "processing",
+            "current": index + 1,
+            "total": total_files,
+            "message": format!("处理文件 {}/{}: {}", index + 1, total_files, path.file_name().unwrap_or_default().to_string_lossy())
+        }));
+
         // 1. 文本切片
-        let chunks = match split_file_into_chunks(&path, 600, 50) {
+        let chunks = match split_file_into_chunks(path, 600, 50) {
             Ok(chunks) => chunks,
             Err(e) => {
                 failed_files += 1;
@@ -228,6 +345,14 @@ pub fn save_file(
 
     info!("所有文件处理完毕，开始提交全局索引...");
 
+    // 发送提交进度
+    let _ = app.emit("save-progress", serde_json::json!({
+        "phase": "committing",
+        "current": total_files,
+        "total": total_files,
+        "message": "提交索引..."
+    }));
+
     // 提交 Tantivy
     let started_commit = std::time::Instant::now();
     tan_engine.commit().map_err(|e| {
@@ -236,6 +361,14 @@ pub fn save_file(
         message
     })?;
     info!("💾 Tantivy 提交成功，耗时 {:?}", started_commit.elapsed());
+
+    // 发送完成进度
+    let _ = app.emit("save-progress", serde_json::json!({
+        "phase": "complete",
+        "current": total_files,
+        "total": total_files,
+        "message": format!("数据库入库完成！共处理 {} 个 chunks", indexed_chunks)
+    }));
 
     if failed_files > 0 {
         return Err(format!(

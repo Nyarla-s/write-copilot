@@ -108,9 +108,22 @@ impl UsearchEngine {
         }
 
         // 逐条添加 (usearch 底层会自动构建 HNSW 图)
+        let mut added_count = 0;
+        let mut skipped_count = 0;
         for (id, vec) in chunk_ids.iter().zip(vectors.iter()) {
+            // 检查 key 是否已存在，如果存在则先删除
+            if index.contains(*id) {
+                index.remove(*id)?;
+                skipped_count += 1;
+            }
             index.add(*id, vec.as_slice())?;
+            added_count += 1;
         }
+        
+        if skipped_count > 0 {
+            info!("Usearch add_batch: 添加了 {} 个向量，跳过了 {} 个重复 key", added_count, skipped_count);
+        }
+        
         debug!("Usearch add_batch end ");
         Ok(())
     }
@@ -154,11 +167,11 @@ impl UsearchEngine {
         fs::rename(&temp_path, &self.path)
             .map_err(|e| anyhow::anyhow!("重命名临时文件失败: {}", e))?;
 
-        // 5. 🌟 重新加载新索引（view 只读模式）
+        // 5. 🌟 重新加载新索引（使用 load 保持可写模式）
         {
             let mut guard = self.index.lock().expect("Failed to lock Usearch Index");
             let new_index = Index::new(&self.options())?;
-            new_index.view(self.path.to_str().unwrap())?;
+            new_index.load(self.path.to_str().unwrap())?;
             *guard = new_index;
         }
 

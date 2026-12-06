@@ -13,7 +13,11 @@ fn greet(name: &str) -> String {
 }
 
 #[tauri::command]
-async fn set_work_dir(path: String, data_state: State<'_, DataState>) -> Result<String, String> {
+async fn set_work_dir<R: tauri::Runtime>(
+    path: String,
+    data_state: State<'_, DataState>,
+    app: tauri::AppHandle<R>,
+) -> Result<String, String> {
     let res = format!("Hello, {}! You've been greeted from Rust!", path);
     info!("{}", res);
 
@@ -24,11 +28,12 @@ async fn set_work_dir(path: String, data_state: State<'_, DataState>) -> Result<
     let r_usearch = data_state.r_usearch_engine.clone();
 
     // 🌟 第一阶段：同步执行数据库保存（文本切片、SQLite、Tantivy）
-    let chunks = tauri::async_runtime::spawn_blocking({
+    tauri::async_runtime::spawn_blocking({
         let path = path.clone();
         let db = db.clone();
         let tan_engine = tan_engine.clone();
-        move || save_file(&path, db, tan_engine)
+        let app = app.clone();
+        move || save_file(&path, db, tan_engine, &app)
     })
     .await
     .map_err(|e| format!("数据库保存任务崩溃: {}", e))?
@@ -37,12 +42,12 @@ async fn set_work_dir(path: String, data_state: State<'_, DataState>) -> Result<
         e
     })?;
 
-    info!("数据库保存完成，共 {} 个 chunks 待向量化", chunks.len());
+    info!("数据库保存完成，开始向量化...");
 
     // 🌟 第二阶段：异步执行向量化和 Usearch 索引
     // 使用 spawn 启动后台任务，不阻塞前端响应
     tauri::async_runtime::spawn(async move {
-        if let Err(e) = embed_and_index_chunks(chunks, db, embedding, w_usearch, r_usearch).await {
+        if let Err(e) = embed_and_index_chunks(db, embedding, w_usearch, r_usearch, &app).await {
             error!("异步向量化任务失败: {}", e);
         }
     });

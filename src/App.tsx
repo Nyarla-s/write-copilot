@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import "./App.css";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
@@ -18,6 +19,7 @@ import {
   Tooltip,
   Card,
   Loader,
+  Progress,
 } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 
@@ -39,6 +41,22 @@ interface ChunkMetadata {
 // 搜索结果类型
 type SearchResult = [ChunkMetadata, number];
 
+// 进度事件类型
+interface ProgressEvent {
+  phase: "start" | "processing" | "committing" | "complete";
+  current: number;
+  total: number;
+  message: string;
+}
+
+// 向量化进度事件类型
+interface EmbedProgressEvent {
+  phase: "start" | "embedding" | "embedding_done" | "updating_status" | "complete" | "error";
+  current: number;
+  total: number;
+  message: string;
+}
+
 function App() {
   const [greetMsg, setGreetMsg] = useState("");
   const [name, setName] = useState("");
@@ -50,6 +68,52 @@ function App() {
   const [searchKeyword, setSearchKeyword] = useState("");
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   const [isSearching, setIsSearching] = useState(false);
+
+  // 进度相关状态
+  const [progress, setProgress] = useState<ProgressEvent | null>(null);
+  const [isProcessing, setIsProcessing] = useState(false);
+
+  // 向量化进度相关状态
+  const [embedProgress, setEmbedProgress] = useState<EmbedProgressEvent | null>(null);
+  const [isEmbedding, setIsEmbedding] = useState(false);
+
+  // 监听进度事件
+  useEffect(() => {
+    const unlisten = listen<ProgressEvent>("save-progress", (event) => {
+      setProgress(event.payload);
+      if (event.payload.phase === "complete") {
+        // 数据库保存完成，开始向量化
+        setIsEmbedding(true);
+        setEmbedProgress(null);
+        // 延迟隐藏保存进度条
+        setTimeout(() => {
+          setProgress(null);
+        }, 1000);
+      }
+    });
+
+    return () => {
+      unlisten.then((fn) => fn());
+    };
+  }, []);
+
+  // 监听向量化进度事件
+  useEffect(() => {
+    const unlisten = listen<EmbedProgressEvent>("embed-progress", (event) => {
+      setEmbedProgress(event.payload);
+      if (event.payload.phase === "complete" || event.payload.phase === "error") {
+        // 向量化完成或失败，延迟隐藏进度条
+        setTimeout(() => {
+          setIsEmbedding(false);
+          setIsProcessing(false);
+        }, 2000);
+      }
+    });
+
+    return () => {
+      unlisten.then((fn) => fn());
+    };
+  }, []);
 
   async function greet() {
     setGreetMsg(await invoke("greet", { name }));
@@ -84,11 +148,14 @@ function App() {
       if (selected) {
         const dirPath = selected as string;
         setSelectedDir(dirPath);
+        setIsProcessing(true);
+        setProgress(null);
         const result = await invoke<string>("set_work_dir", { path: dirPath });
         console.log("set_work_dir result:", result);
       }
     } catch (e) {
       console.error(e);
+      setIsProcessing(false);
     }
   };
 
@@ -150,8 +217,14 @@ function App() {
         <ScrollArea flex={1}>
           <Stack gap="sm">
             <Divider />
-            <Button variant="light" fullWidth onClick={handleSelectDirectory}>
-              选取目录
+            <Button
+              variant="light"
+              fullWidth
+              onClick={handleSelectDirectory}
+              loading={isProcessing}
+              disabled={isProcessing}
+            >
+              {isProcessing ? "处理中..." : "选取目录"}
             </Button>
             {selectedDir && (
               <Paper p="xs" withBorder radius="sm">
@@ -161,6 +234,61 @@ function App() {
                 <Text size="sm" lineClamp={2}>
                   {selectedDir}
                 </Text>
+              </Paper>
+            )}
+            {/* 进度条显示 */}
+            {isProcessing && progress && (
+              <Paper p="xs" withBorder radius="sm">
+                <Stack gap={4}>
+                  <Group justify="space-between">
+                    <Text size="xs" c="dimmed">
+                      处理进度
+                    </Text>
+                    <Text size="xs" c="blue">
+                      {progress.current}/{progress.total}
+                    </Text>
+                  </Group>
+                  <Progress
+                    value={
+                      progress.total > 0
+                        ? (progress.current / progress.total) * 100
+                        : 0
+                    }
+                    size="sm"
+                    animated
+                  />
+                  <Text size="xs" c="dimmed" lineClamp={2}>
+                    {progress.message}
+                  </Text>
+                </Stack>
+              </Paper>
+            )}
+            {/* 向量化进度条显示 */}
+            {isEmbedding && embedProgress && (
+              <Paper p="xs" withBorder radius="sm">
+                <Stack gap={4}>
+                  <Group justify="space-between">
+                    <Text size="xs" c="dimmed">
+                      向量化进度
+                    </Text>
+                    <Text size="xs" c="green">
+                      {embedProgress.current}/{embedProgress.total}
+                    </Text>
+                  </Group>
+                  <Progress
+                    value={
+                      embedProgress.total > 0
+                        ? (embedProgress.current / embedProgress.total) * 100
+                        : 0
+                    }
+                    size="sm"
+                    animated
+                    color={embedProgress.phase === "error" ? "red" : "green"}
+                  />
+                  <Text size="xs" c="dimmed" lineClamp={2}>
+                    {embedProgress.message}
+                  </Text>
+                </Stack>
               </Paper>
             )}
             <Divider my="xs" />
