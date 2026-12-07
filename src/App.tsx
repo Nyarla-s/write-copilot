@@ -167,6 +167,29 @@ function App() {
     })();
   }, []);
 
+  // 刷新 Models
+  const [isRefreshingModels, setIsRefreshingModels] = useState(false);
+  const handleRefreshModels = async () => {
+    if (!selectedProvider || isRefreshingModels) return;
+    setIsRefreshingModels(true);
+    try {
+      const result = await invoke<string[]>("list_llm_by_provider", { provider: selectedProvider });
+      setModels(result);
+      // 如果当前选中的 model 不在新列表中，清空选中状态
+      if (selectedModel && !result.includes(selectedModel)) {
+        setSelectedModel(null);
+      }
+      // 如果列表不为空且之前没有选中，自动选择第一个
+      if (result.length > 0 && !selectedModel) {
+        setSelectedModel(result[0]);
+      }
+    } catch (e) {
+      console.error("刷新 Models 失败:", e);
+    } finally {
+      setIsRefreshingModels(false);
+    }
+  };
+
   // 当 provider 改变时加载对应的 models
   useEffect(() => {
     if (!selectedProvider) {
@@ -541,16 +564,31 @@ function App() {
                   }
                 }}
               />
-              <Select
-                label="Models"
-                placeholder="选择 Model"
-                data={models}
-                value={selectedModel}
-                onChange={setSelectedModel}
-                clearable
-                searchable
-                disabled={!selectedProvider || models.length === 0}
-              />
+              <Stack gap={2}>
+                <Group justify="space-between" align="center">
+                  <Text size="sm" fw={500}>Models</Text>
+                  <Tooltip label="刷新 Models">
+                    <ActionIcon
+                      variant="subtle"
+                      size="sm"
+                      onClick={handleRefreshModels}
+                      disabled={!selectedProvider || isRefreshingModels}
+                      loading={isRefreshingModels}
+                    >
+                      ↻
+                    </ActionIcon>
+                  </Tooltip>
+                </Group>
+                <Select
+                  placeholder="选择 Model"
+                  data={models}
+                  value={selectedModel}
+                  onChange={setSelectedModel}
+                  clearable
+                  searchable
+                  disabled={!selectedProvider || models.length === 0}
+                />
+              </Stack>
             </Stack>
             <Divider />
             <Button
