@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import "./App.css";
@@ -25,6 +25,7 @@ import {
   Modal,
 } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
+import QuillEditor, { QuillEditorRef } from "./components/QuillEditor";
 
 // 定义 ChunkMetadata 类型
 interface ChunkMetadata {
@@ -107,8 +108,8 @@ function App() {
   const [isEmbedding, setIsEmbedding] = useState(false);
 
   // 主内容区文本状态
-  const [mainContent, setMainContent] = useState("");
   const [isContentSaving, setIsContentSaving] = useState(false);
+  const editorRef = useRef<QuillEditorRef>(null);
 
   // AI Providers 下拉框状态
   const [providers, setProviders] = useState<string[]>([]);
@@ -448,8 +449,13 @@ function App() {
   const handleSaveContent = async () => {
     setIsContentSaving(true);
     try {
-      // TODO: 实现保存逻辑
-      console.log("保存内容:", mainContent);
+      if (editorRef.current) {
+        const plainText = editorRef.current.getText();
+        const htmlContent = editorRef.current.getHTML();
+        console.log("纯文本内容:", plainText);
+        console.log("富文本内容:", htmlContent);
+        // TODO: 实现保存逻辑，保存 plainText 和 htmlContent
+      }
     } catch (e) {
       console.error("保存失败:", e);
     } finally {
@@ -991,21 +997,11 @@ function App() {
       <AppShell.Main>
         <Paper shadow="xs" p="md" radius="md" withBorder style={{ height: "calc(100vh - 56px)" }}>
           <Stack gap="md" h="75%">
-            <Textarea
-              placeholder="在此处进行写作与编辑..."
-              value={mainContent}
-              onChange={(e) => setMainContent(e.currentTarget.value)}
-              styles={{
-                root: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column" },
-                wrapper: { flex: 1, minHeight: 0 },
-                input: { height: "100%", resize: "none" },
-              }}
-            />
-            <Button onClick={handleSaveContent} loading={isContentSaving}>
-              保存
-            </Button>
+            <QuillEditor ref={editorRef} />
           </Stack>
-
+          <Button onClick={handleSaveContent} loading={isContentSaving}>
+            保存
+          </Button>
         </Paper>
       </AppShell.Main>
 
