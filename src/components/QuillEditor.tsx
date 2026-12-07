@@ -92,17 +92,23 @@ const QuillEditor = forwardRef<QuillEditorRef, QuillEditorProps>(
         },
       });
 
-      // 设置工具栏固定在顶部
+      // 设置工具栏固定在顶部（自然占据空间，不遮挡内容）
       const toolbarModule = quillRef.current.getModule("toolbar") as { container: HTMLElement };
-      toolbarModule.container.style.position = "sticky";
-      toolbarModule.container.style.top = "0";
-      toolbarModule.container.style.zIndex = "10";
+      toolbarModule.container.style.flexShrink = "0";
       toolbarModule.container.style.backgroundColor = "#fff";
       toolbarModule.container.style.borderBottom = "1px solid #e0e0e0";
 
-      // 设置编辑器区域上边距
+      // 让编辑容器自己滚动，避免内容被工具栏遮挡
+      const qlContainer = containerRef.current.querySelector(".ql-container") as HTMLElement;
+      if (qlContainer) {
+        qlContainer.style.flex = "1";
+        qlContainer.style.minHeight = "0";
+        qlContainer.style.overflow = "auto";
+      }
+
+      // 设置编辑器区域内边距
       const editorElement = quillRef.current.root as HTMLElement;
-      editorElement.style.paddingTop = "12px";
+      editorElement.style.padding = "12px";
 
       // 设置默认内容
       if (defaultValue) {
