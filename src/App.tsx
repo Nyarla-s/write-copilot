@@ -89,8 +89,6 @@ interface LastUsed {
 }
 
 function App() {
-  const [greetMsg, setGreetMsg] = useState("");
-  const [name, setName] = useState("");
   const [selectedDir, setSelectedDir] = useState<string | null>(null);
   const [navbarOpened, { toggle: toggleNavbar }] = useDisclosure(true);
   const [asideOpened, { toggle: toggleAside }] = useDisclosure(true);
@@ -107,6 +105,10 @@ function App() {
   // 向量化进度相关状态
   const [embedProgress, setEmbedProgress] = useState<EmbedProgressEvent | null>(null);
   const [isEmbedding, setIsEmbedding] = useState(false);
+
+  // 主内容区文本状态
+  const [mainContent, setMainContent] = useState("");
+  const [isContentSaving, setIsContentSaving] = useState(false);
 
   // AI Providers 下拉框状态
   const [providers, setProviders] = useState<string[]>([]);
@@ -442,9 +444,18 @@ function App() {
     })();
   }, [selectedProvider]);
 
-  async function greet() {
-    setGreetMsg(await invoke("greet", { name }));
-  }
+  // 保存主内容
+  const handleSaveContent = async () => {
+    setIsContentSaving(true);
+    try {
+      // TODO: 实现保存逻辑
+      console.log("保存内容:", mainContent);
+    } catch (e) {
+      console.error("保存失败:", e);
+    } finally {
+      setIsContentSaving(false);
+    }
+  };
 
   // 搜索功能
   const handleSearch = async () => {
@@ -978,38 +989,23 @@ function App() {
 
       {/* 中间列 - 主内容区 */}
       <AppShell.Main>
-        <Paper shadow="xs" p="md" radius="md" withBorder h="100%">
-          <Stack gap="md">
-            <Title order={4}>主内容区</Title>
-            <Divider />
-            <Text>欢迎使用 Tauri + React + Mantine</Text>
-            <Text size="sm" c="dimmed">
-              在此处进行写作与编辑。
-            </Text>
-
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                greet();
+        <Paper shadow="xs" p="md" radius="md" withBorder style={{ height: "calc(100vh - 56px)" }}>
+          <Stack gap="md" h="75%">
+            <Textarea
+              placeholder="在此处进行写作与编辑..."
+              value={mainContent}
+              onChange={(e) => setMainContent(e.currentTarget.value)}
+              styles={{
+                root: { flex: 1, minHeight: 0, display: "flex", flexDirection: "column" },
+                wrapper: { flex: 1, minHeight: 0 },
+                input: { height: "100%", resize: "none" },
               }}
-            >
-              <Stack gap="sm">
-                <TextInput
-                  value={name}
-                  onChange={(e) => setName(e.currentTarget.value)}
-                  placeholder="请输入名字..."
-                  label="名字"
-                />
-                <Button type="submit">打招呼</Button>
-              </Stack>
-            </form>
-
-            {greetMsg && (
-              <Paper p="sm" withBorder>
-                <Text>{greetMsg}</Text>
-              </Paper>
-            )}
+            />
+            <Button onClick={handleSaveContent} loading={isContentSaving}>
+              保存
+            </Button>
           </Stack>
+
         </Paper>
       </AppShell.Main>
 
