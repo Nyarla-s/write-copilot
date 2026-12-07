@@ -79,7 +79,7 @@ pub async fn chat_with_agent_competition(
     let config = OpenAIConfig::new(key).with_base_url(base).client();
     let model = config.completion(chat_payload.model_name);
 
-    let prompt_fromdb = db.get_prompt_by_id(chat_payload.prompt_id)?;
+    let prompt_fromdb = db.get_prompt_by_id(chat_payload.prompt_id.unwrap_or(-1i64))?;
 
     let prompt = if let Some(prompt_fromdb) = prompt_fromdb {
         &format!("{}, {}", prompt_fromdb.content, DEFAULT_PROMPT)
