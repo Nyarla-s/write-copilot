@@ -41,6 +41,7 @@ const QuillEditor = forwardRef<QuillEditorRef, QuillEditorProps>(
     const containerRef = useRef<HTMLDivElement>(null);
     const quillRef = useRef<Quill | null>(null);
     const isInitializedRef = useRef(false);
+    const fontSizeSelectRef = useRef<HTMLSelectElement | null>(null);
 
     useEffect(() => {
       if (!containerRef.current || isInitializedRef.current) return;
@@ -98,37 +99,15 @@ const QuillEditor = forwardRef<QuillEditorRef, QuillEditorProps>(
         quillRef.current.clipboard.dangerouslyPasteHTML(defaultValue);
       }
 
-      // 监听文本变化，修复回车换行后的缩进值
-      quillRef.current.on("text-change", (delta) => {
-        const quill = quillRef.current;
-        if (!quill) return;
-
-        // 检查是否有新行创建
-        delta.ops.forEach((op) => {
-          if (op.insert && typeof op.insert === "string" && op.insert.includes("\n")) {
-            // 获取新行的格式
-            const index = delta.ops.indexOf(op);
-            let currentIndex = 0;
-            for (let i = 0; i < index; i++) {
-              const insertOp = delta.ops[i].insert;
-              const opLen = typeof insertOp === "string" ? insertOp.length : 1;
-              currentIndex += opLen;
-            }
-
-            // 获取新行开头的格式
-            const formats = quill.getFormat(currentIndex, 1);
-            if (formats.indent && formats.size) {
-              // 重新计算缩进值
-              const fontSizeValue = parseInt(formats.size as string);
-              const correctIndent = `${fontSizeValue * 2}px`;
-              if (formats.indent !== correctIndent) {
-                // 找到新行的位置并修复缩进
-                const lineIndex = currentIndex;
-                quill.formatLine(lineIndex, 1, "indent", correctIndent, Quill.sources.API);
-              }
-            }
-          }
-        });
+      // 监听文本变化，确保正文统一使用字体大小
+      quillRef.current.on("text-change", () => {
+        if (!quillRef.current || !fontSizeSelectRef.current) return;
+        
+        const selectedSize = fontSizeSelectRef.current.value;
+        if (selectedSize) {
+          // 如果字体大小有设置，应用到整个文档
+          quillRef.current.formatText(0, quillRef.current.getLength(), "size", selectedSize, Quill.sources.API);
+        }
       });
 
       // 为工具栏按钮添加 tooltip
@@ -208,17 +187,19 @@ const QuillEditor = forwardRef<QuillEditorRef, QuillEditorProps>(
           
           select.addEventListener("change", () => {
             if (quillRef.current) {
-              const range = quillRef.current.getSelection();
-              if (range) {
-                const value = select.value;
-                if (value) {
-                  quillRef.current.format("size", value, Quill.sources.USER);
-                } else {
-                  quillRef.current.format("size", false, Quill.sources.USER);
-                }
+              const value = select.value;
+              if (value) {
+                // 对所有文字应用字体大小
+                quillRef.current.formatText(0, quillRef.current.getLength(), "size", value, Quill.sources.USER);
+              } else {
+                // 移除字体大小格式
+                quillRef.current.formatText(0, quillRef.current.getLength(), "size", false, Quill.sources.USER);
               }
             }
           });
+          
+          // 保存字体大小下拉框引用
+          fontSizeSelectRef.current = select;
           
           fontSizeButton.parentNode?.replaceChild(select, fontSizeButton);
         }
