@@ -1,7 +1,7 @@
 use anyhow::Result;
 use log::{debug, info};
 use std::fs;
-use std::ops::{Deref, DerefMut};
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use usearch::{Index, IndexOptions, MetricKind, ScalarKind};
@@ -140,7 +140,7 @@ impl UsearchEngine {
         }
 
         {
-            let mut guard = self.index.lock().expect("Failed to lock Usearch Index");
+            let guard = self.index.lock().expect("Failed to lock Usearch Index");
             let inde = guard.deref();
             inde.save(temp_path.to_str().unwrap())?;
         }
