@@ -16,13 +16,22 @@ use time::OffsetDateTime;
 use tokio_util::sync::CancellationToken;
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, Value};
 
-pub fn list_providers() -> Result<Vec<String>, AppError> {
+pub async fn list_providers() -> Result<Vec<String>, AppError> {
+    reload_all_config().await?;
     let providers: Vec<String> = API_KEYS.read().keys().cloned().collect();
     Ok(providers)
 }
 
+pub fn get_provider_config(provider_name: &str) -> Result<LLMConfig, AppError> {
+    let guard = API_KEYS.read();
+    guard
+        .get(&provider_name.to_lowercase())
+        .cloned()
+        .ok_or_else(|| AppError::NotFound(format!("provider '{}' not found", provider_name)))
+}
+
 pub async fn list_model_by_provider(provider: &str) -> Result<Vec<String>, AppError> {
-    let _ = initialize_llm_cfg().await;
+    reload_all_config().await?;
     Ok(get_models_or_empty(provider.to_lowercase().as_str()))
 }
 
@@ -287,6 +296,91 @@ fn set_value_preserve_decor(table: &mut Table, key: &str, new_value: Value) {
         // key 不存在：直接插入
         table[key] = Item::Value(new_value);
     }
+}
+
+pub async fn delete_llm_cfg(provider_name: &str) -> Result<String, AppError> {
+    debug!("delete_llm_cfg {}", provider_name);
+    let config_dir = dirs_next::home_dir()
+        .ok_or_else(|| AppError::ParseError("无法获取用户主目录".to_string()))?
+        .join(".writer-copilot")
+        .join("llm_key");
+
+    let config_path = config_dir.join("keys.toml");
+    let temp_path = config_path.with_extension("tmp");
+    let bak_path = config_path.with_extension("bak");
+
+    if !config_path.exists() {
+        return Err(AppError::NotFound(format!(
+            "config file not found: {:?}",
+            config_path
+        )));
+    }
+
+    let content = fs::read_to_string(&config_path)
+        .map_err(|e| AppError::ParseError(format!("read config file failed: {}", e)))?;
+    let mut doc = content
+        .parse::<DocumentMut>()
+        .map_err(|e| AppError::ParseError(format!("load toml cfg failed: {}", e)))?;
+
+    let p_name = provider_name.trim().to_lowercase();
+    let mut found = false;
+
+    if let Some(cfgs_array) = doc
+        .get_mut("cfgs")
+        .and_then(|item| item.as_array_of_tables_mut())
+    {
+        // 找到要删除的索引
+        let mut delete_index = None;
+        for (index, table) in cfgs_array.iter().enumerate() {
+            let is_match = table
+                .get("provider_name")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_lowercase() == p_name)
+                .unwrap_or(false);
+
+            if is_match {
+                delete_index = Some(index);
+                found = true;
+                break;
+            }
+        }
+
+        // 删除找到的项
+        if let Some(index) = delete_index {
+            cfgs_array.remove(index);
+        }
+    }
+
+    if !found {
+        return Err(AppError::NotFound(format!(
+            "provider '{}' not found in config",
+            provider_name
+        )));
+    }
+
+    let new_content = doc.to_string();
+
+    debug!("delete_llm_cfg {} 保存临时文件", new_content.len());
+    // 保存临时文件
+    fs::write(&temp_path, new_content)?;
+
+    debug!("delete_llm_cfg 保存临时文件完成");
+    // 备份源文件
+    if config_path.exists() {
+        let _ = fs::copy(&config_path, &bak_path);
+    }
+
+    if let Err(_) = fs::rename(&temp_path, &config_path) {
+        if config_path.exists() {
+            let _ = fs::remove_file(&config_path);
+        }
+        debug!("delete_llm_cfg 保存正式文件完成");
+        fs::rename(&temp_path, &config_path)?;
+    }
+
+    reload_all_config().await?;
+    debug!("reload_all_config");
+    Ok("success".to_string())
 }
 
 pub async fn reload_all_config() -> Result<(), AppError> {

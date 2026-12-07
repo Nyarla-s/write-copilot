@@ -97,8 +97,13 @@ function App() {
   const [selectedProvider, setSelectedProvider] = useState<string | null>(null);
   const [showProviderModal, setShowProviderModal] = useState(false);
 
+  // AI Models 下拉框状态
+  const [models, setModels] = useState<string[]>([]);
+  const [selectedModel, setSelectedModel] = useState<string | null>(null);
+
   // 添加 Provider 表单状态
   const [showAddProviderModal, setShowAddProviderModal] = useState(false);
+  const [isEditMode, setIsEditMode] = useState(false);
   const [addForm, setAddForm] = useState({
     api_key: "",
     base_url: "",
@@ -108,6 +113,8 @@ function App() {
   });
   const [isTesting, setIsTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [isTestPassed, setIsTestPassed] = useState(false);
+  const [showTestWarningModal, setShowTestWarningModal] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
   // 监听进度事件
@@ -159,6 +166,31 @@ function App() {
       }
     })();
   }, []);
+
+  // 当 provider 改变时加载对应的 models
+  useEffect(() => {
+    if (!selectedProvider) {
+      setModels([]);
+      setSelectedModel(null);
+      return;
+    }
+    // 清空旧的 models 和选中值
+    setModels([]);
+    setSelectedModel(null);
+    (async () => {
+      try {
+        const result = await invoke<string[]>("list_llm_by_provider", { provider: selectedProvider });
+        setModels(result);
+        // 自动选择第一个
+        if (result.length > 0) {
+          setSelectedModel(result[0]);
+        }
+      } catch (e) {
+        console.error("获取 Models 失败:", e);
+        setModels([]);
+      }
+    })();
+  }, [selectedProvider]);
 
   async function greet() {
     setGreetMsg(await invoke("greet", { name }));
@@ -214,7 +246,88 @@ function App() {
       models_list_fetch_url: "",
     });
     setTestResult(null);
+    setIsTestPassed(false);
+    setIsEditMode(false);
     setShowAddProviderModal(true);
+  };
+
+  // 打开编辑 Provider 弹窗
+  const openEditProviderModal = async () => {
+    if (!selectedProvider) return;
+    setTestResult(null);
+    setIsTestPassed(false);
+    setIsEditMode(true);
+    try {
+      const config = await invoke<{
+        api_key: string;
+        base_url: string;
+        provider_name: string;
+        completions_url: string;
+        models_list_fetch_url: string;
+      }>("get_ai_provider_config", { providerName: selectedProvider });
+      setAddForm({
+        api_key: config.api_key,
+        base_url: config.base_url,
+        provider_name: config.provider_name,
+        completions_url: config.completions_url || "",
+        models_list_fetch_url: config.models_list_fetch_url || "",
+      });
+      setShowAddProviderModal(true);
+    } catch (e) {
+      console.error("获取 Provider 配置失败:", e);
+    }
+  };
+
+  // 覆盖确认状态
+  const [showOverwriteConfirmModal, setShowOverwriteConfirmModal] = useState(false);
+
+  // 刷新 Providers
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const handleRefreshProviders = async () => {
+    if (isRefreshing) return;
+    setIsRefreshing(true);
+    try {
+      const result = await invoke<string[]>("list_ai_providers");
+      setProviders(result);
+      // 如果当前选中的 provider 不在新列表中，清空选中状态
+      if (selectedProvider && !result.includes(selectedProvider)) {
+        setSelectedProvider(null);
+        setSelectedModel(null);
+        setModels([]);
+      }
+    } catch (e) {
+      console.error("刷新 Providers 失败:", e);
+    } finally {
+      setIsRefreshing(false);
+    }
+  };
+
+  // 删除 Provider
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [showDeleteConfirmModal, setShowDeleteConfirmModal] = useState(false);
+  const handleDeleteProvider = () => {
+    if (!selectedProvider || isDeleting) return;
+    setShowDeleteConfirmModal(true);
+  };
+  const handleConfirmDelete = async () => {
+    if (!selectedProvider) return;
+    setShowDeleteConfirmModal(false);
+    setIsDeleting(true);
+    try {
+      await invoke<string>("delete_ai_provider", { providerName: selectedProvider });
+      // 清空选中状态
+      setSelectedProvider(null);
+      setSelectedModel(null);
+      setModels([]);
+      // 刷新 providers 列表
+      const result = await invoke<string[]>("list_ai_providers");
+      setProviders(result);
+    } catch (e) {
+      console.error("删除 Provider 失败:", e);
+      alert(`删除失败: ${e}`);
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
   // 测试连接
@@ -225,6 +338,7 @@ function App() {
     }
     setIsTesting(true);
     setTestResult(null);
+    setIsTestPassed(false);
     try {
       const modelsPath = addForm.models_list_fetch_url.trim() || "/models";
       const url = addForm.base_url.replace(/\/+$/, "") + "/" + modelsPath.replace(/^\/+/, "");
@@ -239,23 +353,23 @@ function App() {
         const data = await response.json();
         const modelCount = data?.data?.length ?? 0;
         setTestResult({ ok: true, message: `连接成功！获取到 ${modelCount} 个模型` });
+        setIsTestPassed(true);
       } else {
         const text = await response.text();
         setTestResult({ ok: false, message: `请求失败 (${response.status}): ${text.slice(0, 200)}` });
+        setIsTestPassed(false);
       }
     } catch (e) {
       setTestResult({ ok: false, message: `请求异常: ${e instanceof Error ? e.message : String(e)}` });
+      setIsTestPassed(false);
     } finally {
       setIsTesting(false);
     }
   };
 
   // 确认保存 Provider
-  const handleSaveProvider = async () => {
-    if (!addForm.api_key || !addForm.base_url || !addForm.provider_name) {
-      setTestResult({ ok: false, message: "api_key、base_url、provider_name 为必填项" });
-      return;
-    }
+  // 确认保存 Provider（实际执行保存的逻辑）
+  const doSaveProvider = async () => {
     setIsSaving(true);
     setTestResult(null);
     try {
@@ -276,6 +390,37 @@ function App() {
     } finally {
       setIsSaving(false);
     }
+  };
+
+  // 保存 Provider（检查是否需要覆盖确认）
+  const handleSaveProvider = async () => {
+    if (!addForm.api_key || !addForm.base_url || !addForm.provider_name) {
+      setTestResult({ ok: false, message: "api_key、base_url、provider_name 为必填项" });
+      return;
+    }
+    // 如果是添加模式且 provider name 已存在，显示覆盖确认弹窗
+    if (!isEditMode && providers.includes(addForm.provider_name)) {
+      setShowOverwriteConfirmModal(true);
+      return;
+    }
+    // 如果测试未通过或未测试，显示警告弹窗
+    if (!isTestPassed) {
+      setShowTestWarningModal(true);
+      return;
+    }
+    await doSaveProvider();
+  };
+
+  // 确认忽略测试警告保存
+  const handleConfirmSaveWithoutTest = async () => {
+    setShowTestWarningModal(false);
+    await doSaveProvider();
+  };
+
+  // 确认覆盖保存
+  const handleConfirmOverwrite = async () => {
+    setShowOverwriteConfirmModal(false);
+    await doSaveProvider();
   };
 
   return (
@@ -336,25 +481,77 @@ function App() {
       <AppShell.Navbar p="md">
         <ScrollArea flex={1}>
           <Stack gap="sm">
-            <Group align="end">
+            <Stack gap={2}>
+              <Group justify="space-between" align="center">
+                <Text size="sm" fw={500}>Providers</Text>
+                <Group gap={4}>
+                  <Tooltip label="添加 Provider">
+                    <ActionIcon
+                      variant="subtle"
+                      size="sm"
+                      onClick={openAddProviderModal}
+                    >
+                      ＋
+                    </ActionIcon>
+                  </Tooltip>
+                  <Tooltip label="修改 Provider">
+                    <ActionIcon
+                      variant="subtle"
+                      size="sm"
+                      onClick={openEditProviderModal}
+                      disabled={!selectedProvider}
+                    >
+                      ✎
+                    </ActionIcon>
+                  </Tooltip>
+                  <Tooltip label="删除 Provider">
+                    <ActionIcon
+                      variant="subtle"
+                      size="sm"
+                      color="red"
+                      onClick={handleDeleteProvider}
+                      disabled={!selectedProvider || isDeleting}
+                      loading={isDeleting}
+                    >
+                      ✕
+                    </ActionIcon>
+                  </Tooltip>
+                  <Tooltip label="刷新 Providers">
+                    <ActionIcon
+                      variant="subtle"
+                      size="sm"
+                      onClick={handleRefreshProviders}
+                      disabled={isRefreshing}
+                      loading={isRefreshing}
+                    >
+                      ↻
+                    </ActionIcon>
+                  </Tooltip>
+                </Group>
+              </Group>
               <Select
-                label="Providers"
                 placeholder="选择 AI Provider"
                 data={providers}
                 value={selectedProvider}
                 onChange={setSelectedProvider}
                 clearable
-                style={{ flex: 1 }}
                 onDropdownOpen={() => {
                   if (providers.length === 0) {
                     setShowProviderModal(true);
                   }
                 }}
               />
-              <Button size="sm" variant="light" onClick={openAddProviderModal}>
-                添加
-              </Button>
-            </Group>
+              <Select
+                label="Models"
+                placeholder="选择 Model"
+                data={models}
+                value={selectedModel}
+                onChange={setSelectedModel}
+                clearable
+                searchable
+                disabled={!selectedProvider || models.length === 0}
+              />
+            </Stack>
             <Divider />
             <Button
               variant="light"
@@ -568,7 +765,7 @@ function App() {
     <Modal
       opened={showAddProviderModal}
       onClose={() => setShowAddProviderModal(false)}
-      title="添加 AI Provider"
+      title={isEditMode ? "修改 AI Provider" : "添加 AI Provider"}
       centered
       size="lg"
     >
@@ -579,6 +776,8 @@ function App() {
           value={addForm.provider_name}
           onChange={(e) => setAddForm({ ...addForm, provider_name: e.currentTarget.value })}
           required
+          disabled={isEditMode}
+          readOnly={isEditMode}
         />
         <TextInput
           label="Base URL"
@@ -625,6 +824,65 @@ function App() {
           </Button>
           <Button onClick={handleSaveProvider} loading={isSaving}>
             确认
+          </Button>
+        </Group>
+      </Stack>
+    </Modal>
+    <Modal
+      opened={showDeleteConfirmModal}
+      onClose={() => setShowDeleteConfirmModal(false)}
+      title="确认删除"
+      centered
+      size="sm"
+    >
+      <Stack gap="md">
+        <Text>确定要删除 Provider "{selectedProvider}" 吗？</Text>
+        <Group justify="flex-end" gap="sm">
+          <Button variant="default" onClick={() => setShowDeleteConfirmModal(false)}>
+            取消
+          </Button>
+          <Button color="red" onClick={handleConfirmDelete}>
+            确认删除
+          </Button>
+        </Group>
+      </Stack>
+    </Modal>
+
+    <Modal
+      opened={showOverwriteConfirmModal}
+      onClose={() => setShowOverwriteConfirmModal(false)}
+      title="确认覆盖"
+      centered
+      size="sm"
+    >
+      <Stack gap="md">
+        <Text>Provider "{addForm.provider_name}" 已存在，旧配置将会被覆盖，是否继续？</Text>
+        <Group justify="flex-end" gap="sm">
+          <Button variant="default" onClick={() => setShowOverwriteConfirmModal(false)}>
+            取消
+          </Button>
+          <Button color="orange" onClick={handleConfirmOverwrite}>
+            确认覆盖
+          </Button>
+        </Group>
+      </Stack>
+    </Modal>
+
+    <Modal
+      opened={showTestWarningModal}
+      onClose={() => setShowTestWarningModal(false)}
+      title="测试警告"
+      centered
+      size="sm"
+    >
+      <Stack gap="md">
+        <Text>连接测试未通过或未进行测试，是否仍要保存？</Text>
+        <Group justify="flex-end" gap="sm">
+          <Button variant="default" onClick={() => setShowTestWarningModal(false)}>
+            取消
+          </Button>
+          <Button color="yellow" onClick={handleConfirmSaveWithoutTest}>
+            仍要保存
           </Button>
         </Group>
       </Stack>

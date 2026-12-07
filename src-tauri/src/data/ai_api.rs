@@ -1,16 +1,29 @@
 use crate::custom_err::apperror::ErrorResponse;
 use crate::data::ai_methods::{
-    add_or_update_llm_cfg, add_prompt, cancel_request, chat_with_agent_competition, delete_prompt,
-    get_all_prompt_from_db, list_model_by_provider, list_providers,
+    add_or_update_llm_cfg, add_prompt, cancel_request, chat_with_agent_competition, delete_llm_cfg,
+    delete_prompt, get_all_prompt_from_db, get_provider_config, list_model_by_provider,
+    list_providers,
 };
 
 use crate::data::data_methods::DataState;
-use crate::data::structs::{ChatRequestDto, ChatState, LLMConfigIn, Prompt};
+use crate::data::structs::{ChatRequestDto, ChatState, LLMConfig, LLMConfigIn, Prompt};
 use tauri::State;
 
 #[tauri::command]
 pub async fn list_ai_providers() -> Result<Vec<String>, ErrorResponse> {
-    list_providers().map_err(ErrorResponse::from)
+    list_providers().await.map_err(ErrorResponse::from)
+}
+
+#[tauri::command]
+pub async fn get_ai_provider_config(provider_name: String) -> Result<LLMConfig, ErrorResponse> {
+    get_provider_config(&provider_name).map_err(ErrorResponse::from)
+}
+
+#[tauri::command]
+pub async fn delete_ai_provider(provider_name: String) -> Result<String, ErrorResponse> {
+    delete_llm_cfg(&provider_name)
+        .await
+        .map_err(ErrorResponse::from)
 }
 
 #[tauri::command]

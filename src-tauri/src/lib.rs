@@ -6,7 +6,8 @@ use crate::data::data_methods::{
 use crate::data::structs::{ChatState, ChunkMetadata};
 use data::ai_api::{
     add_or_update_a_prompt, add_update_llm_provider, cancel_current_chat, chat_with_agent_comp,
-    delete_a_prompt, get_all_prompts, list_ai_providers, list_llm_by_provider,
+    delete_a_prompt, delete_ai_provider, get_ai_provider_config, get_all_prompts, list_ai_providers,
+    list_llm_by_provider,
 };
 use log::{error, info};
 use parking_lot::Mutex as ParkingLock;
@@ -111,6 +112,8 @@ pub fn run() {
             set_work_dir,
             search_in,
             list_ai_providers,
+            get_ai_provider_config,
+            delete_ai_provider,
             list_llm_by_provider,
             chat_with_agent_comp,
             add_or_update_a_prompt,
