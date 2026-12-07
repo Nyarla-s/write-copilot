@@ -5,3 +5,23 @@ html, body, #root {
   height: 100%;
 }
 
+/* 引用块样式 - 优先级高于正文，与正文独立 */
+.ql-editor blockquote,
+.ql-editor blockquote * {
+  font-size: 16px !important;
+  line-height: 1.6 !important;
+}
+
+.ql-editor blockquote {
+  margin: 16px 0 !important;
+  padding: 12px 20px !important;
+  border-left: 4px solid #ccc !important;
+  background-color: #f8f8f8 !important;
+  color: #666 !important;
+  font-style: italic !important;
+}
+
+.ql-editor blockquote p {
+  margin: 0 !important;
+}
+

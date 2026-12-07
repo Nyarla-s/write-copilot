@@ -115,7 +115,7 @@ const QuillEditor = forwardRef<QuillEditorRef, QuillEditorProps>(
         
         const selectedSize = fontSizeSelectRef.current.value;
         if (selectedSize) {
-          // 如果字体大小有设置，应用到整个文档
+          // 对整个文档应用字体大小（引用块由 CSS !important 覆盖）
           quillRef.current.formatText(0, quillRef.current.getLength(), "size", selectedSize, Quill.sources.API);
         }
       });
@@ -199,7 +199,7 @@ const QuillEditor = forwardRef<QuillEditorRef, QuillEditorProps>(
             if (quillRef.current) {
               const value = select.value;
               if (value) {
-                // 对所有文字应用字体大小
+                // 对所有文字应用字体大小（引用块由 CSS !important 覆盖）
                 quillRef.current.formatText(0, quillRef.current.getLength(), "size", value, Quill.sources.USER);
               } else {
                 // 移除字体大小格式
