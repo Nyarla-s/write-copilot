@@ -8,6 +8,7 @@ import {
   Burger,
   Button,
   TextInput,
+  Textarea,
   Title,
   Text,
   Paper,
@@ -72,6 +73,14 @@ interface LLMConfigIn {
   use_as_default?: boolean;
 }
 
+// Prompt 配置
+interface Prompt {
+  id: number | null;
+  name: string;
+  summary: string;
+  content: string;
+}
+
 function App() {
   const [greetMsg, setGreetMsg] = useState("");
   const [name, setName] = useState("");
@@ -101,6 +110,10 @@ function App() {
   const [models, setModels] = useState<string[]>([]);
   const [selectedModel, setSelectedModel] = useState<string | null>(null);
 
+  // Prompts 下拉框状态
+  const [prompts, setPrompts] = useState<Prompt[]>([]);
+  const [selectedPrompt, setSelectedPrompt] = useState<number | null>(null);
+
   // 添加 Provider 表单状态
   const [showAddProviderModal, setShowAddProviderModal] = useState(false);
   const [isEditMode, setIsEditMode] = useState(false);
@@ -115,6 +128,21 @@ function App() {
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [isTestPassed, setIsTestPassed] = useState(false);
   const [showTestWarningModal, setShowTestWarningModal] = useState(false);
+
+  // Prompt 表单状态
+  const [showPromptModal, setShowPromptModal] = useState(false);
+  const [isPromptEditMode, setIsPromptEditMode] = useState(false);
+  const [promptForm, setPromptForm] = useState({
+    id: null as number | null,
+    name: "",
+    summary: "",
+    content: "",
+  });
+  const [isPromptSaving, setIsPromptSaving] = useState(false);
+  const [showDeletePromptConfirmModal, setShowDeletePromptConfirmModal] = useState(false);
+  const [isPromptDeleting, setIsPromptDeleting] = useState(false);
+  const [isRefreshingPrompts, setIsRefreshingPrompts] = useState(false);
+  const [showOverwritePromptConfirmModal, setShowOverwritePromptConfirmModal] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
   // 监听进度事件
@@ -167,6 +195,21 @@ function App() {
     })();
   }, []);
 
+  // 加载 Prompts 列表
+  useEffect(() => {
+    loadPrompts();
+  }, []);
+
+  // 加载 Prompts
+  const loadPrompts = async () => {
+    try {
+      const result = await invoke<Prompt[]>("get_all_prompts");
+      setPrompts(result);
+    } catch (e) {
+      console.error("获取 Prompts 失败:", e);
+    }
+  };
+
   // 刷新 Models
   const [isRefreshingModels, setIsRefreshingModels] = useState(false);
   const handleRefreshModels = async () => {
@@ -187,6 +230,120 @@ function App() {
       console.error("刷新 Models 失败:", e);
     } finally {
       setIsRefreshingModels(false);
+    }
+  };
+
+  // 打开添加 Prompt 弹窗
+  const openAddPromptModal = () => {
+    setPromptForm({ id: null, name: "", summary: "", content: "" });
+    setIsPromptEditMode(false);
+    setShowPromptModal(true);
+  };
+
+  // 打开编辑 Prompt 弹窗
+  const openEditPromptModal = () => {
+    if (selectedPrompt === null) return;
+    const prompt = prompts.find((p) => p.id === selectedPrompt);
+    if (!prompt) return;
+    setPromptForm({
+      id: prompt.id,
+      name: prompt.name,
+      summary: prompt.summary,
+      content: prompt.content,
+    });
+    setIsPromptEditMode(true);
+    setShowPromptModal(true);
+  };
+
+  // 保存 Prompt
+  const handleSavePrompt = async () => {
+    if (!promptForm.name.trim() || !promptForm.content.trim()) {
+      alert("name 和 content 为必填项");
+      return;
+    }
+    
+    // 添加模式下检查名字是否重复
+    if (!isPromptEditMode) {
+      const existingPrompt = prompts.find(p => p.name === promptForm.name.trim());
+      if (existingPrompt) {
+        setShowOverwritePromptConfirmModal(true);
+        return;
+      }
+    }
+    
+    await doSavePrompt();
+  };
+
+  // 确认覆盖保存
+  const handleConfirmOverwritePrompt = async () => {
+    setShowOverwritePromptConfirmModal(false);
+    await doSavePrompt();
+  };
+
+  // 实际执行保存
+  const doSavePrompt = async () => {
+    setIsPromptSaving(true);
+    try {
+      const payload: Prompt = {
+        id: isPromptEditMode ? promptForm.id : null,
+        name: promptForm.name.trim(),
+        summary: promptForm.summary.trim(),
+        content: promptForm.content.trim(),
+      };
+      const newId = await invoke<number>("add_or_update_a_prompt", { promptPayload: payload });
+      await loadPrompts();
+      // 新增模式下默认选中新添加的 prompt
+      if (!isPromptEditMode && newId) {
+        setSelectedPrompt(newId);
+      }
+      setShowPromptModal(false);
+    } catch (e) {
+      console.error("保存 Prompt 失败:", e);
+      alert(`保存失败: ${e}`);
+    } finally {
+      setIsPromptSaving(false);
+    }
+  };
+
+  // 删除 Prompt
+  const handleDeletePrompt = () => {
+    if (selectedPrompt === null) return;
+    setShowDeletePromptConfirmModal(true);
+  };
+
+  const handleConfirmDeletePrompt = async () => {
+    if (selectedPrompt === null) return;
+    const prompt = prompts.find((p) => p.id === selectedPrompt);
+    if (!prompt) return;
+    setShowDeletePromptConfirmModal(false);
+    setIsPromptDeleting(true);
+    try {
+      await invoke<number>("delete_a_prompt", { promptPayload: prompt });
+      setSelectedPrompt(null);
+      await loadPrompts();
+    } catch (e) {
+      console.error("删除 Prompt 失败:", e);
+      alert(`删除失败: ${e}`);
+    } finally {
+      setIsPromptDeleting(false);
+    }
+  };
+
+  // 刷新 Prompts
+  const handleRefreshPrompts = async () => {
+    if (isRefreshingPrompts) return;
+    setIsRefreshingPrompts(true);
+    try {
+      const result = await invoke<Prompt[]>("get_all_prompts");
+      setPrompts(result);
+      // 如果当前选中的 prompt 不在新列表中，选中第一条
+      if (selectedPrompt !== null && !result.some((p) => p.id === selectedPrompt)) {
+        setSelectedPrompt(result.length > 0 ? result[0].id : null);
+      }
+    } catch (e) {
+      console.error("刷新 Prompts 失败:", e);
+    } finally {
+      setIsRefreshingPrompts(false);
     }
   };
 
@@ -589,6 +746,59 @@ function App() {
                   disabled={!selectedProvider || models.length === 0}
                 />
               </Stack>
+              <Stack gap={2}>
+                <Group justify="space-between" align="center">
+                  <Text size="sm" fw={500}>Prompts</Text>
+                  <Group gap={4}>
+                    <Tooltip label="添加 Prompt">
+                      <ActionIcon variant="subtle" size="sm" onClick={openAddPromptModal}>
+                        ＋
+                      </ActionIcon>
+                    </Tooltip>
+                    <Tooltip label="修改 Prompt">
+                      <ActionIcon
+                        variant="subtle"
+                        size="sm"
+                        onClick={openEditPromptModal}
+                        disabled={selectedPrompt === null}
+                      >
+                        ✎
+                      </ActionIcon>
+                    </Tooltip>
+                    <Tooltip label="删除 Prompt">
+                      <ActionIcon
+                        variant="subtle"
+                        size="sm"
+                        color="red"
+                        onClick={handleDeletePrompt}
+                        disabled={selectedPrompt === null || isPromptDeleting}
+                        loading={isPromptDeleting}
+                      >
+                        ✕
+                      </ActionIcon>
+                    </Tooltip>
+                    <Tooltip label="刷新 Prompts">
+                      <ActionIcon
+                        variant="subtle"
+                        size="sm"
+                        onClick={handleRefreshPrompts}
+                        disabled={isRefreshingPrompts}
+                        loading={isRefreshingPrompts}
+                      >
+                        ↻
+                      </ActionIcon>
+                    </Tooltip>
+                  </Group>
+                </Group>
+                <Select
+                  placeholder="选择 Prompt"
+                  data={prompts.map((p) => ({ value: String(p.id), label: p.name }))}
+                  value={selectedPrompt !== null ? String(selectedPrompt) : null}
+                  onChange={(value) => setSelectedPrompt(value ? Number(value) : null)}
+                  clearable
+                  searchable
+                />
+              </Stack>
             </Stack>
             <Divider />
             <Button
@@ -921,6 +1131,90 @@ function App() {
           </Button>
           <Button color="yellow" onClick={handleConfirmSaveWithoutTest}>
             仍要保存
+          </Button>
+        </Group>
+      </Stack>
+    </Modal>
+
+    <Modal
+      opened={showPromptModal}
+      onClose={() => setShowPromptModal(false)}
+      title={isPromptEditMode ? "修改 Prompt" : "添加 Prompt"}
+      centered
+      size="lg"
+    >
+      <Stack gap="sm">
+        <TextInput
+          label="Name"
+          placeholder="例如: 写作助手"
+          value={promptForm.name}
+          onChange={(e) => setPromptForm({ ...promptForm, name: e.currentTarget.value })}
+          required
+          disabled={isPromptEditMode}
+          readOnly={isPromptEditMode}
+        />
+        <TextInput
+          label="Summary"
+          placeholder="例如: 用于文章写作的提示词 (选填)"
+          value={promptForm.summary}
+          onChange={(e) => setPromptForm({ ...promptForm, summary: e.currentTarget.value })}
+        />
+        <Textarea
+          label="Content"
+          placeholder="请输入 Prompt 内容..."
+          value={promptForm.content}
+          onChange={(e) => setPromptForm({ ...promptForm, content: e.currentTarget.value })}
+          required
+          minRows={6}
+          autosize
+          maxRows={12}
+        />
+        <Group justify="flex-end" mt="md">
+          <Button variant="subtle" onClick={() => setShowPromptModal(false)}>
+            取消
+          </Button>
+          <Button onClick={handleSavePrompt} loading={isPromptSaving}>
+            确认
+          </Button>
+        </Group>
+      </Stack>
+    </Modal>
+
+    <Modal
+      opened={showDeletePromptConfirmModal}
+      onClose={() => setShowDeletePromptConfirmModal(false)}
+      title="确认删除"
+      centered
+      size="sm"
+    >
+      <Stack gap="md">
+        <Text>确定要删除 Prompt "{prompts.find((p) => p.id === selectedPrompt)?.name}" 吗？</Text>
+        <Group justify="flex-end" gap="sm">
+          <Button variant="default" onClick={() => setShowDeletePromptConfirmModal(false)}>
+            取消
+          </Button>
+          <Button color="red" onClick={handleConfirmDeletePrompt} loading={isPromptDeleting}>
+            确认删除
+          </Button>
+        </Group>
+      </Stack>
+    </Modal>
+
+    <Modal
+      opened={showOverwritePromptConfirmModal}
+      onClose={() => setShowOverwritePromptConfirmModal(false)}
+      title="确认覆盖"
+      centered
+      size="sm"
+    >
+      <Stack gap="md">
+        <Text>Prompt "{promptForm.name}" 已存在，旧配置将会被覆盖，是否继续？</Text>
+        <Group justify="flex-end" gap="sm">
+          <Button variant="default" onClick={() => setShowOverwritePromptConfirmModal(false)}>
+            取消
+          </Button>
+          <Button color="orange" onClick={handleConfirmOverwritePrompt}>
+            确认覆盖
           </Button>
         </Group>
       </Stack>
