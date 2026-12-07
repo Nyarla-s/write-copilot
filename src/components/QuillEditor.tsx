@@ -26,18 +26,24 @@ const FontSizeAttributor = new Parchment.StyleAttributor("size", "font-size", {
 Quill.register(FontSizeAttributor, true);
 
 export interface QuillEditorRef {
-  getText: () => string;
+  getText: {
+    (): string;
+    (start: number, length: number): string;
+  };
   getHTML: () => string;
   setContent: (html: string) => void;
+  getSelection: () => { index: number; length: number } | null;
+  getTextBeforeCursor: (length: number) => string;
 }
 
 interface QuillEditorProps {
   placeholder?: string;
   defaultValue?: string;
+  onSelectionChange?: (selection: { index: number; length: number } | null) => void;
 }
 
 const QuillEditor = forwardRef<QuillEditorRef, QuillEditorProps>(
-  ({ placeholder = "在此处进行写作与编辑...", defaultValue = "" }, ref) => {
+  ({ placeholder = "在此处进行写作与编辑...", defaultValue = "", onSelectionChange }, ref) => {
     const containerRef = useRef<HTMLDivElement>(null);
     const quillRef = useRef<Quill | null>(null);
     const isInitializedRef = useRef(false);
@@ -123,6 +129,13 @@ const QuillEditor = forwardRef<QuillEditorRef, QuillEditorProps>(
         if (selectedSize) {
           // 对整个文档应用字体大小（引用块由 CSS !important 覆盖）
           quillRef.current.formatText(0, quillRef.current.getLength(), "size", selectedSize, Quill.sources.API);
+        }
+      });
+
+      // 监听光标选择变化
+      quillRef.current.on("selection-change", (range) => {
+        if (onSelectionChange) {
+          onSelectionChange(range);
         }
       });
 
@@ -259,9 +272,13 @@ const QuillEditor = forwardRef<QuillEditorRef, QuillEditorProps>(
     }, []);
 
     useImperativeHandle(ref, () => ({
-      getText: () => {
-        return quillRef.current?.getText() || "";
-      },
+      getText: ((start?: number, length?: number) => {
+        if (!quillRef.current) return "";
+        if (start === undefined || length === undefined) {
+          return quillRef.current.getText();
+        }
+        return quillRef.current.getText(start, length);
+      }) as QuillEditorRef["getText"],
       getHTML: () => {
         return quillRef.current?.root.innerHTML || "";
       },
@@ -269,6 +286,16 @@ const QuillEditor = forwardRef<QuillEditorRef, QuillEditorProps>(
         if (quillRef.current) {
           quillRef.current.clipboard.dangerouslyPasteHTML(html);
         }
+      },
+      getSelection: () => {
+        return quillRef.current?.getSelection() || null;
+      },
+      getTextBeforeCursor: (length: number) => {
+        if (!quillRef.current) return "";
+        const selection = quillRef.current.getSelection();
+        if (!selection) return "";
+        const start = Math.max(0, selection.index - length);
+        return quillRef.current.getText(start, selection.index - start);
       },
     }));
 

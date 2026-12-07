@@ -102,6 +102,22 @@ function App() {
   const [selectedChunk, setSelectedChunk] = useState<SearchResult | null>(null);
   const [useRerank, setUseRerank] = useState(false);
 
+  // 智能搜索相关状态
+  const lastSelectionRef = useRef<{ index: number; length: number } | null>(null);
+  const cursorTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastSmartSearchKeywordRef = useRef<string>("");
+  const [chatResponse, setChatResponse] = useState<string>("");
+  
+  // 使用 ref 保存最新的 provider/model/prompt 值，避免闭包问题
+  const selectedProviderRef = useRef<string | null>(null);
+  const selectedModelRef = useRef<string | null>(null);
+  const selectedPromptRef = useRef<number | null>(null);
+  
+  // 添加 ref 用于从 DOM 中读取 Select 组件的值
+  const providerSelectRef = useRef<any>(null);
+  const modelSelectRef = useRef<any>(null);
+  const promptSelectRef = useRef<any>(null);
+
   // 进度相关状态
   const [progress, setProgress] = useState<ProgressEvent | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -157,6 +173,22 @@ function App() {
   const [isRefreshingPrompts, setIsRefreshingPrompts] = useState(false);
   const [showOverwritePromptConfirmModal, setShowOverwritePromptConfirmModal] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+
+  // 同步更新 ref 的值，避免闭包问题
+  useEffect(() => {
+    console.log('selectedProvider changed:', selectedProvider);
+    selectedProviderRef.current = selectedProvider;
+  }, [selectedProvider]);
+
+  useEffect(() => {
+    console.log('selectedModel changed:', selectedModel);
+    selectedModelRef.current = selectedModel;
+  }, [selectedModel]);
+
+  useEffect(() => {
+    console.log('selectedPrompt changed:', selectedPrompt);
+    selectedPromptRef.current = selectedPrompt;
+  }, [selectedPrompt]);
 
   // 监听进度事件
   useEffect(() => {
@@ -510,6 +542,130 @@ function App() {
     }
   };
 
+  // 智能搜索：处理光标选择变化
+  const handleSelectionChange = (selection: { index: number; length: number } | null) => {
+    // 清除之前的定时器
+    if (cursorTimerRef.current) {
+      clearTimeout(cursorTimerRef.current);
+      cursorTimerRef.current = null;
+    }
+
+    // 如果没有选择或编辑器没有准备好，直接返回
+    if (!selection || !editorRef.current) {
+      lastSelectionRef.current = null;
+      return;
+    }
+
+    // 保存当前选择
+    lastSelectionRef.current = selection;
+
+    // 设置3秒定时器
+    cursorTimerRef.current = setTimeout(() => {
+      if (!editorRef.current || !lastSelectionRef.current) return;
+
+      console.log('Smart search triggered, checking refs:');
+      console.log('  selectedProviderRef:', selectedProviderRef.current);
+      console.log('  selectedModelRef:', selectedModelRef.current);
+      console.log('  selectedPromptRef:', selectedPromptRef.current);
+      
+      // 直接从 Select 组件的 ref 中读取当前值
+      const currentProvider = providerSelectRef.current?.value || selectedProviderRef.current;
+      const currentModel = modelSelectRef.current?.value || selectedModelRef.current;
+      const currentPrompt = promptSelectRef.current?.value ? Number(promptSelectRef.current.value) : selectedPromptRef.current;
+      
+      console.log('  currentProvider:', currentProvider);
+      console.log('  currentModel:', currentModel);
+      console.log('  currentPrompt:', currentPrompt);
+
+      // 使用当前光标位置获取文本
+      const selection = editorRef.current.getSelection();
+      if (!selection) return;
+      const cursorIndex = selection.index;
+      const textLength = cursorIndex;
+      
+      if (textLength === 0) return;
+
+      // 获取光标前所有文本
+      const fullText = editorRef.current.getText(0, textLength);
+      
+      // 检查非空字符数量
+      const nonEmptyChars = fullText.replace(/\s/g, "");
+      
+      if (nonEmptyChars.length >= 50) {
+        // 取最后50个非空字符作为搜索关键词
+        const searchKeyword = nonEmptyChars.slice(-50);
+        
+        // 检查是否与上次搜索的关键词相同
+        if (searchKeyword === lastSmartSearchKeywordRef.current) {
+          console.log("智能搜索跳过：关键词未变化");
+          return;
+        }
+        
+        console.log("智能搜索触发:", searchKeyword);
+        
+        // 保存当前搜索关键词
+        lastSmartSearchKeywordRef.current = searchKeyword;
+        
+        // 调用搜索接口
+        invoke<SearchResult[]>("search_in", {
+          keyWord: searchKeyword,
+          useRerank: true,
+        })
+          .then((results) => {
+            setSearchResults(results);
+            console.log("智能搜索结果:", results.length, "条");
+            console.log("selectedProvider:", currentProvider);
+            console.log("selectedPrompt:", currentPrompt);
+            console.log("selectedModel:", currentModel);
+            // 如果有结果，调用 chat_with_agent_comp
+            if (results.length > 0 && currentProvider && currentModel && currentPrompt) {
+              // 生成 uuid 作为 conversion_id
+              const conversionId = crypto.randomUUID();
+              
+              // 取分数最高的三段内容作为 write_hint
+              const writeHint = results
+                .slice(0, 3)
+                .map(([chunk]) => chunk.content);
+              
+              // 构建 ChatRequestDto
+              const chatPayload = {
+                conversionId: conversionId,
+                userMessage: searchKeyword,
+                provider: currentProvider,
+                modelName: currentModel,
+                promptId: currentPrompt,
+                writeHint: writeHint,
+              };
+              
+              console.log("调用 chat_with_agent_comp:", chatPayload);
+              
+              // 调用 chat_with_agent_comp
+              invoke<string>("chat_with_agent_comp", {
+                chatPayload: chatPayload,
+              })
+                .then((response) => {
+                  console.log("chat_with_agent_comp 响应:", response);
+                  // 去掉空行和多余空格
+                  const cleanedResponse = response
+                    .split('\n')
+                    .map(line => line.trim())
+                    .filter(line => line.length > 0)
+                    .join('\n');
+                  setChatResponse(cleanedResponse);
+                })
+                .catch((e) => {
+                  console.error("chat_with_agent_comp 失败:", e);
+                  setChatResponse(`错误: ${e}`);
+                });
+            }
+          })
+          .catch((e) => {
+            console.error("智能搜索失败:", e);
+          });
+      }
+    }, 3000);
+  };
+
 
 
   const handleSelectDirectory = async () => {
@@ -842,6 +998,7 @@ function App() {
                 </Group>
               </Group>
               <Select
+                ref={providerSelectRef}
                 placeholder="选择 AI Provider"
                 data={providers}
                 value={selectedProvider}
@@ -868,6 +1025,7 @@ function App() {
                   </Tooltip>
                 </Group>
                 <Select
+                  ref={modelSelectRef}
                   placeholder="选择 Model"
                   data={models}
                   value={selectedModel}
@@ -921,6 +1079,7 @@ function App() {
                   </Group>
                 </Group>
                 <Select
+                  ref={promptSelectRef}
                   placeholder="选择 Prompt"
                   data={prompts.map((p) => ({ value: String(p.id), label: p.name }))}
                   value={selectedPrompt !== null ? String(selectedPrompt) : null}
@@ -1027,8 +1186,18 @@ function App() {
       <AppShell.Main>
         <Paper shadow="xs" p="md" radius="md" withBorder style={{ height: "calc(100vh - 56px - 32px)" }}>
           <Stack gap="md" h="75%">
-            <QuillEditor ref={editorRef} />
+            <QuillEditor ref={editorRef} onSelectionChange={handleSelectionChange} />
           </Stack>
+          <Textarea
+            value={chatResponse}
+            readOnly
+            autosize
+            minRows={3}
+            maxRows={10}
+            label="AI 写作助手"
+            mt="md"
+            style={{ maxHeight: '300px', overflow: 'auto' }}
+          />
           <Button onClick={handleSaveContent} loading={isContentSaving}>
             保存
           </Button>
