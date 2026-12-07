@@ -267,13 +267,11 @@ function App() {
     try {
       const result = await invoke<string[]>("list_llm_by_provider", { provider: selectedProvider });
       setModels(result);
-      // 如果当前选中的 model 不在新列表中，清空选中状态
-      if (selectedModel && !result.includes(selectedModel)) {
-        setSelectedModel(null);
-      }
-      // 如果列表不为空且之前没有选中，自动选择第一个
-      if (result.length > 0 && !selectedModel) {
+      // 刷新后选中第一个
+      if (result.length > 0) {
         setSelectedModel(result[0]);
+      } else {
+        setSelectedModel(null);
       }
     } catch (e) {
       console.error("刷新 Models 失败:", e);
@@ -636,6 +634,21 @@ function App() {
       // 刷新 providers 列表
       const result = await invoke<string[]>("list_ai_providers");
       setProviders(result);
+      // 新增模式下默认选中新添加的 provider 并加载 models
+      if (!isEditMode) {
+        const newProviderName = addForm.provider_name;
+        setSelectedProvider(newProviderName);
+        // 直接加载新 provider 的 models
+        try {
+          const modelsResult = await invoke<string[]>("list_llm_by_provider", { provider: newProviderName });
+          setModels(modelsResult);
+          if (modelsResult.length > 0) {
+            setSelectedModel(modelsResult[0]);
+          }
+        } catch (e) {
+          console.error("获取 Models 失败:", e);
+        }
+      }
       setShowAddProviderModal(false);
     } catch (e) {
       setTestResult({ ok: false, message: `保存失败: ${e instanceof Error ? e.message : String(e)}` });
@@ -786,7 +799,6 @@ function App() {
                 data={providers}
                 value={selectedProvider}
                 onChange={setSelectedProvider}
-                clearable
                 onDropdownOpen={() => {
                   if (providers.length === 0) {
                     setShowProviderModal(true);
@@ -813,7 +825,6 @@ function App() {
                   data={models}
                   value={selectedModel}
                   onChange={setSelectedModel}
-                  clearable
                   searchable
                   disabled={!selectedProvider || models.length === 0}
                 />
@@ -867,7 +878,6 @@ function App() {
                   data={prompts.map((p) => ({ value: String(p.id), label: p.name }))}
                   value={selectedPrompt !== null ? String(selectedPrompt) : null}
                   onChange={(value) => setSelectedPrompt(value ? Number(value) : null)}
-                  clearable
                   searchable
                 />
               </Stack>
