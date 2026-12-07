@@ -995,7 +995,7 @@ function App() {
 
       {/* 中间列 - 主内容区 */}
       <AppShell.Main>
-        <Paper shadow="xs" p="md" radius="md" withBorder style={{ height: "calc(100vh - 56px)" }}>
+        <Paper shadow="xs" p="md" radius="md" withBorder style={{ height: "calc(100vh - 56px - 32px)" }}>
           <Stack gap="md" h="75%">
             <QuillEditor ref={editorRef} />
           </Stack>

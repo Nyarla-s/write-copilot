@@ -57,14 +57,12 @@ const QuillEditor = forwardRef<QuillEditorRef, QuillEditorProps>(
         modules: {
           toolbar: {
             container: [
-              [{ header: [1, 2, 3, false] }],
-              ["bold", "italic", "underline", "strike"],
+              ["blockquote", "bold", "italic", "underline", "strike"],
               [{ color: [] }, { background: [] }],
               ["font-size"],
               [{ list: "ordered" }, { list: "bullet" }],
               ["first-line-indent"],
               ["line-height"],
-              ["blockquote"],
               ["clean"],
             ],
             handlers: {
@@ -93,6 +91,18 @@ const QuillEditor = forwardRef<QuillEditorRef, QuillEditorProps>(
           },
         },
       });
+
+      // 设置工具栏固定在顶部
+      const toolbarModule = quillRef.current.getModule("toolbar") as { container: HTMLElement };
+      toolbarModule.container.style.position = "sticky";
+      toolbarModule.container.style.top = "0";
+      toolbarModule.container.style.zIndex = "10";
+      toolbarModule.container.style.backgroundColor = "#fff";
+      toolbarModule.container.style.borderBottom = "1px solid #e0e0e0";
+
+      // 设置编辑器区域上边距
+      const editorElement = quillRef.current.root as HTMLElement;
+      editorElement.style.paddingTop = "12px";
 
       // 设置默认内容
       if (defaultValue) {
@@ -212,7 +222,6 @@ const QuillEditor = forwardRef<QuillEditorRef, QuillEditorProps>(
           "ql-blockquote": "引用",
           "ql-clean": "清除格式",
           "ql-list": "列表",
-          "ql-header": "标题",
           "ql-color": "字体颜色",
           "ql-background": "背景颜色",
           "ql-first-line-indent": "首行缩进",
@@ -220,13 +229,10 @@ const QuillEditor = forwardRef<QuillEditorRef, QuillEditorProps>(
 
         Object.entries(tooltipMap).forEach(([className, tooltip]) => {
           const buttons = toolbar.querySelectorAll(`.${className}`);
-          buttons.forEach((button) => {
+          buttons.forEach((button: Element) => {
             const value = button.getAttribute("value");
             if (className === "ql-list") {
               button.setAttribute("title", value === "ordered" ? "有序列表" : "无序列表");
-            } else if (className === "ql-header") {
-              const headerText = value ? `标题 ${value}` : "正文";
-              button.setAttribute("title", headerText);
             } else {
               button.setAttribute("title", tooltip);
             }
