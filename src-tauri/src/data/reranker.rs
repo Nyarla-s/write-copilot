@@ -81,7 +81,7 @@ impl RerankEngine {
         &self,
         query: &str,
         candidates: &[String],
-        batch_size: usize, // 推荐 8 或 16，防止内存溢出
+        batch_size: usize, 
     ) -> Result<Vec<RerankResult>> {
         if candidates.is_empty() {
             return Ok(vec![]);

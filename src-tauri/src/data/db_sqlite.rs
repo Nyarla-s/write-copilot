@@ -119,7 +119,9 @@ impl Database {
 
     /// 4. 根据 ID 列表批量查询 (用于 Rerank 前提取原文)
     pub fn get_chunks_by_ids(&self, chunk_ids: &[String]) -> Result<Vec<ChunkMetadata>> {
+        debug!("Getting chunks by ids");
         if chunk_ids.is_empty() {
+            debug!("chunks from db is empty ");
             return Ok(Vec::new());
         }
 
@@ -130,10 +132,11 @@ impl Database {
              FROM chunks WHERE chunk_id IN ({})",
             placeholders.join(",")
         );
+        debug!("before conn");
         let conn = self.reader.lock().expect("Failed to lock database writer");
         let mut stmt = conn.prepare(&sql)?;
-
-        // 将 Vec<String> 转换为 rusqlite 需要的参数切片
+        debug!(" after conn");
+        // 将 Vec<String> 转换为 debug!("before conn");rusqlite 需要的参数切片
         let params: Vec<&dyn rusqlite::types::ToSql> = chunk_ids
             .iter()
             .map(|id| id as &dyn rusqlite::types::ToSql)
@@ -146,17 +149,17 @@ impl Database {
                     source_file_path: row.get(1)?,
                     file_name: row.get(2)?,
                     file_hash: row.get(3)?,
-                    chunk_index: row.get::<_, i64>(4)? as usize, // i64 转回 usize
+                    chunk_index: row.get::<_, i64>(4)? as usize,
                     start_char_offset: row.get::<_, i64>(5)? as usize,
                     end_char_offset: row.get::<_, i64>(6)? as usize,
                     content: row.get(7)?,
-                    prev_chunk_id: Some(row.get::<_, i64>(8)? as u64),
-                    next_chunk_id: Some(row.get::<_, i64>(9)? as u64),
+                    prev_chunk_id: row.get::<_, Option<i64>>(8)?.map(|v| v as u64),
+                    next_chunk_id: row.get::<_, Option<i64>>(9)?.map(|v| v as u64),
                     embed: row.get::<_, i32>(10)? != 0,
                 })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-
+        debug!("Getting chunks by ids len {}", chunks.len());
         Ok(chunks)
     }
 
@@ -178,12 +181,12 @@ impl Database {
                     source_file_path: row.get(1)?,
                     file_name: row.get(2)?,
                     file_hash: row.get(3)?,
-                    chunk_index: row.get::<_, i64>(4)? as usize, // i64 转回 usize
+                    chunk_index: row.get::<_, i64>(4)? as usize,
                     start_char_offset: row.get::<_, i64>(5)? as usize,
                     end_char_offset: row.get::<_, i64>(6)? as usize,
                     content: row.get(7)?,
-                    prev_chunk_id: Some(row.get::<_, i64>(8)? as u64),
-                    next_chunk_id: Some(row.get::<_, i64>(9)? as u64),
+                    prev_chunk_id: row.get::<_, Option<i64>>(8)?.map(|v| v as u64),
+                    next_chunk_id: row.get::<_, Option<i64>>(9)?.map(|v| v as u64),
                     embed: row.get::<_, i32>(10)? != 0,
                 })
             })?

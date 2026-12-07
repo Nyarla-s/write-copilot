@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import "./App.css";
-import { open } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 import {
   AppShell,
   Burger,
@@ -98,6 +98,7 @@ function App() {
   const [searchKeyword, setSearchKeyword] = useState("");
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   const [isSearching, setIsSearching] = useState(false);
+  const [selectedChunk, setSelectedChunk] = useState<SearchResult | null>(null);
 
   // 进度相关状态
   const [progress, setProgress] = useState<ProgressEvent | null>(null);
@@ -451,13 +452,39 @@ function App() {
     try {
       if (editorRef.current) {
         const plainText = editorRef.current.getText();
-        const htmlContent = editorRef.current.getHTML();
-        console.log("纯文本内容:", plainText);
-        console.log("富文本内容:", htmlContent);
-        // TODO: 实现保存逻辑，保存 plainText 和 htmlContent
+        
+        // 打开保存对话框，让用户选择路径和输入文件名
+        const filePath = await save({
+          title: "保存文件",
+          defaultPath: "untitled.txt",
+          filters: [
+            { name: "文本文件", extensions: ["txt"] },
+            { name: "所有文件", extensions: ["*"] },
+          ],
+        });
+        
+        if (filePath) {
+          // 调用后端 Tauri 函数写入文件
+          await invoke("save_text_file", {
+            filePath: filePath,
+            content: plainText,
+          });
+          console.log("文件保存成功:", filePath);
+          
+          // 提取父目录路径
+          const parentDir = filePath.substring(0, filePath.lastIndexOf(filePath.includes('\\') ? '\\' : '/'));
+          console.log("父目录:", parentDir);
+          
+          // 调用 set_work_dir 处理该目录
+          await invoke("set_work_dir", {
+            path: parentDir,
+          });
+          console.log("set_work_dir 调用成功");
+        }
       }
     } catch (e) {
       console.error("保存失败:", e);
+      alert(`保存失败: ${e}`);
     } finally {
       setIsContentSaving(false);
     }
@@ -1048,7 +1075,14 @@ function App() {
           <ScrollArea flex={1}>
             <Stack gap="xs">
               {searchResults.map(([chunk, score]) => (
-                <Card key={chunk.chunk_id} p="xs" withBorder radius="sm">
+                <Card 
+                  key={chunk.chunk_id} 
+                  p="xs" 
+                  withBorder 
+                  radius="sm"
+                  style={{ cursor: "pointer" }}
+                  onClick={() => setSelectedChunk([chunk, score])}
+                >
                   <Stack gap={4}>
                     <Group justify="space-between">
                       <Text size="xs" c="dimmed" lineClamp={1}>
@@ -1292,6 +1326,27 @@ function App() {
           </Button>
         </Group>
       </Stack>
+    </Modal>
+
+    <Modal
+      opened={selectedChunk !== null}
+      onClose={() => setSelectedChunk(null)}
+      title={
+        <Group gap="sm">
+          <Text fw={500}>{selectedChunk?.[0].file_name}</Text>
+          <Text size="sm" c="dimmed">
+            (相关度: {selectedChunk?.[1].toFixed(2)})
+          </Text>
+        </Group>
+      }
+      centered
+      size="lg"
+    >
+      <ScrollArea.Autosize mah="60vh">
+        <Text size="sm" style={{ whiteSpace: "pre-wrap" }}>
+          {selectedChunk?.[0].content}
+        </Text>
+      </ScrollArea.Autosize>
     </Modal>
     </>
   );

@@ -1,19 +1,20 @@
 mod custom_err;
 mod data;
+use crate::data::ai_api::{get_last_used_llm_cfg, set_update_last_used_llm_cfg};
 use crate::data::data_methods::{
     DataState, embed_and_index_chunks, init_data, save_file, search_in_txt, setup_logger,
+    write_text_to_file,
 };
 use crate::data::structs::{ChatState, ChunkMetadata};
 use data::ai_api::{
     add_or_update_a_prompt, add_update_llm_provider, cancel_current_chat, chat_with_agent_comp,
-    delete_a_prompt, delete_ai_provider, get_ai_provider_config, get_all_prompts, list_ai_providers,
-    list_llm_by_provider,
+    delete_a_prompt, delete_ai_provider, get_ai_provider_config, get_all_prompts,
+    list_ai_providers, list_llm_by_provider,
 };
 use log::{error, info};
 use parking_lot::Mutex as ParkingLock;
 use std::collections::HashMap;
 use tauri::{Manager, State};
-use crate::data::ai_api::{get_last_used_llm_cfg, set_update_last_used_llm_cfg};
 
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 #[tauri::command]
@@ -75,9 +76,10 @@ async fn search_in(
     let embedding = data_state.embedding_engine.clone();
     let r_usearch = data_state.r_usearch_engine.clone();
 
+    let rerank = data_state.rerank_engine.clone();
     // 🌟 Query 向量化是重计算，必须用 spawn_blocking 包裹，避免卡住 async runtime
     let res = tauri::async_runtime::spawn_blocking(move || {
-        search_in_txt(&key_word, db, tan_engine, embedding, r_usearch)
+        search_in_txt(&key_word, db, tan_engine, embedding, r_usearch, rerank,true)
     })
     .await
     .map_err(|e| format!("任务崩溃: {}", e))?
@@ -85,6 +87,12 @@ async fn search_in(
 
     info!("search_in 返回 {} 条结果", res.len());
     Ok(res)
+}
+
+#[tauri::command]
+fn save_text_file(file_path: String, content: String) -> Result<(), String> {
+    info!("保存文件到: {}", file_path);
+    write_text_to_file(&file_path, &content)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -112,6 +120,7 @@ pub fn run() {
             greet,
             set_work_dir,
             search_in,
+            save_text_file,
             list_ai_providers,
             get_ai_provider_config,
             delete_ai_provider,

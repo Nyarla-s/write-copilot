@@ -1,5 +1,6 @@
 use crate::data::db_sqlite::Database;
 use crate::data::file_reader::find_dirs_with_extension;
+use crate::data::reranker::RerankEngine;
 use crate::data::structs::ChunkMetadata;
 use crate::data::txt_embedding::LocalCandleEngine;
 use crate::data::txt_splitter::split_file_into_chunks;
@@ -22,6 +23,7 @@ pub struct DataState {
     pub(crate) embedding_engine: Arc<LocalCandleEngine>,
     pub(crate) r_usearch_engine: Arc<UsearchEngine>,
     pub(crate) w_usearch_engine: Arc<UsearchEngine>,
+    pub(crate) rerank_engine: Arc<RerankEngine>,
 }
 
 pub fn init_data() -> DataState {
@@ -30,7 +32,7 @@ pub fn init_data() -> DataState {
     let db_path = home.join("writer.db");
     let tantivy_path = home.join("tantivy");
     let embedding_path = home.join("embedd").join("bge-m3");
-    let _rerank_path = home.join("embedd").join("rerank");
+    let rerank_path = home.join("embedd").join("reranker");
     let usearch_path = home.join("usearch");
 
     let w_usearch_engine =
@@ -43,6 +45,7 @@ pub fn init_data() -> DataState {
         embedding_engine: Arc::from(LocalCandleEngine::new(&embedding_path).unwrap()),
         w_usearch_engine,
         r_usearch_engine,
+        rerank_engine: Arc::from(RerankEngine::new(&rerank_path).unwrap()),
     }
 }
 
@@ -401,14 +404,48 @@ pub fn save_file<R: Runtime>(
     Ok(all_chunks)
 }
 
+/// 将文本内容写入指定文件路径
+pub fn write_text_to_file(file_path: &str, content: &str) -> Result<(), String> {
+    use std::fs::File;
+    use std::io::Write;
+
+    let path = std::path::Path::new(file_path);
+
+    // 确保父目录存在
+    if let Some(parent) = path.parent() {
+        if !parent.exists() {
+            fs::create_dir_all(parent).map_err(|e| {
+                let message = format!("创建目录失败: {}", e);
+                error!("{}", message);
+                message
+            })?;
+        }
+    }
+
+    let mut file = File::create(path).map_err(|e| {
+        let message = format!("创建文件失败: {}", e);
+        error!("{}", message);
+        message
+    })?;
+
+    file.write_all(content.as_bytes()).map_err(|e| {
+        let message = format!("写入文件失败: {}", e);
+        error!("{}", message);
+        message
+    })?;
+
+    info!("文件保存成功: {}", file_path);
+    Ok(())
+}
+
 /// BM25 (Tantivy) 召回条数
 const BM25_TOP_K: usize = 10;
 /// 向量 (Usearch) 召回条数
 const VECTOR_TOP_K: usize = 10;
 /// 融合权重：关键词命中
-const BM25_WEIGHT: f32 = 0.4;
+const BM25_WEIGHT: f32 = 0.6;
 /// 融合权重：语义命中
-const VECTOR_WEIGHT: f32 = 0.6;
+const VECTOR_WEIGHT: f32 = 0.4;
 
 pub fn search_in_txt(
     key_word: &str,
@@ -416,6 +453,8 @@ pub fn search_in_txt(
     tan_engine: Arc<TantivyEngine>,
     embedding_engine: Arc<LocalCandleEngine>,
     usearch_engine: Arc<UsearchEngine>,
+    rerank_engine: Arc<RerankEngine>,
+    use_rerank: bool,
 ) -> Result<Vec<(ChunkMetadata, f32)>> {
     let started = std::time::Instant::now();
 
@@ -453,6 +492,7 @@ pub fn search_in_txt(
         vector_results.len()
     );
 
+    debug!("normalized ");
     // 3. 两路分数归一化后融合到同一个 chunk_id 上（双路命中会叠加）
     let mut fused_scores: HashMap<String, f32> = HashMap::new();
 
@@ -467,6 +507,7 @@ pub fn search_in_txt(
         } else {
             0.0
         };
+        debug!("id {},srcore {}, normalized {}", id, score, normalized);
         *fused_scores.entry(id.clone()).or_insert(0.0) += BM25_WEIGHT * normalized;
     }
 
@@ -475,7 +516,7 @@ pub fn search_in_txt(
         let similarity = (1.0 - distance).clamp(0.0, 1.0);
         *fused_scores.entry(id.to_string()).or_insert(0.0) += VECTOR_WEIGHT * similarity;
     }
-
+    debug!(" cos distance end");
     if fused_scores.is_empty() {
         info!("两路检索均无结果");
         return Ok(Vec::new());
@@ -483,20 +524,22 @@ pub fn search_in_txt(
 
     // 4. 两路 id 合并后只查一次 SQLite
     let chunk_ids: Vec<String> = fused_scores.keys().cloned().collect();
+    debug!(" chunk_ids {:?} ", &chunk_ids);
     let chunks = db.get_chunks_by_ids(&chunk_ids)?;
-
+    debug!(" get_chunks_by_ids .len {}", chunks.len());
     let mut chunk_map: HashMap<String, ChunkMetadata> = chunks
         .into_iter()
         .map(|c| (c.chunk_id.to_string(), c))
         .collect();
-
+    debug!(" chunk_map.len {}", chunk_map.len());
     // 5. 按融合分数降序输出
     let mut result: Vec<(ChunkMetadata, f32)> = fused_scores
         .into_iter()
         // 处理 从 chunk_map 获取值为 option , 返回some 就返回值, 返回none 跳过
         .filter_map(|(id, score)| chunk_map.remove(&id).map(|chunk| (chunk, score)))
         .collect();
-
+    debug!(" result.len {}", result.len());
+    debug!(" result {:?}", result);
     result.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
 
     info!(
