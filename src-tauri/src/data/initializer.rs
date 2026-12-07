@@ -1,25 +1,14 @@
-use log::warn;
+use crate::custom_err::apperror::AppError;
+use log::{debug, warn};
 use parking_lot::RwLock;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::error::Error;
 use std::fs;
 use std::sync::LazyLock;
 use tokio::sync::OnceCell;
-
-pub struct CfgManager {
-    api_keys: LazyLock<RwLock<HashMap<String, LLMConfig>>>,
-    model_lists: OnceCell<RwLock<HashMap<String, Vec<String>>>>,
-}
-
-// impl CfgManager {
-//     pub fn new(&self) -> Result<Self, Box<dyn Error>> {
-//         Ok(self{
-//
-//         })
-//     }
-// }
+use toml_edit::{DocumentMut, Item, Table, Value};
+use crate::data::structs::LLMConfig;
 
 pub static API_KEYS: LazyLock<RwLock<HashMap<String, LLMConfig>>> = LazyLock::new(|| {
     RwLock::new(load_api_key_from_env().expect("Failed to load API keys from env"))
@@ -36,7 +25,7 @@ pub fn get_models_or_empty(key: &str) -> Vec<String> {
     }
 }
 
-async fn fetch_models() -> Result<HashMap<String, Vec<String>>, Box<dyn Error>> {
+pub async fn fetch_models() -> Result<HashMap<String, Vec<String>>, AppError> {
     let mut res = HashMap::new();
 
     let configs: Vec<LLMConfig> = {
@@ -83,29 +72,31 @@ static HTTP_CLIENT: LazyLock<Client> = LazyLock::new(|| {
         .expect("Failed to build HTTP client")
 });
 
-pub async fn initialize_llm_cfg() -> Result<bool, Box<dyn Error>> {
+pub async fn initialize_llm_cfg() -> Result<bool, AppError> {
     let _ = API_KEYS.read().get("key");
     MODEL_LISTS
         .get_or_try_init(|| async {
             let models = fetch_models().await?;
-            Ok::<_, Box<dyn Error>>(RwLock::new(models))
+            Ok::<_, AppError>(RwLock::new(models))
         })
-        .await?;
+        .await
+        .map_err(|e| AppError::Unknown(format!("获取模型列表失败 {}", e)))?;
 
     Ok(true)
 }
 
+/// 外层包装结构体，用于映射 TOML 的根层级
 #[derive(Debug, Deserialize)]
-pub struct LLMCfgs {
+struct LLMCfgs {
     // 这里的字段名 `cfgs` 必须与 TOML 中的 `[[cfgs]]` 名称完全一致
     pub cfgs: Vec<LLMConfig>,
 }
 
 //  返回提供者和对应的配置
-fn load_api_key_from_env() -> Result<HashMap<String, LLMConfig>, Box<dyn Error>> {
+pub fn load_api_key_from_env() -> Result<HashMap<String, LLMConfig>, AppError> {
     let home = dirs_next::home_dir()
         .unwrap()
-        .join(".write-copilot")
+        .join(".writer-copilot")
         .join("llm_key");
     fs::create_dir_all(&home)?;
 
@@ -116,7 +107,8 @@ fn load_api_key_from_env() -> Result<HashMap<String, LLMConfig>, Box<dyn Error>>
     };
 
     let content = fs::read_to_string(&cfg_path)?;
-    let app_config: LLMCfgs = toml::from_str(&content)?;
+    let app_config: LLMCfgs = toml::from_str(&content)
+        .map_err(|e| AppError::Unknown(format!("读取toml 配置失败{} ", e)))?;
     let res: HashMap<String, LLMConfig> = app_config
         .cfgs
         .into_iter()
@@ -136,53 +128,4 @@ pub struct ModelObj {
     pub id: String,
     pub object: String,
     pub owned_by: String,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, Hash, PartialEq, Eq)]
-pub struct LLMConfig {
-    pub api_key: String,
-    pub base_url: String,
-    pub provider_name: String,
-
-    #[serde(default = "openai_like_default_set")]
-    pub openai_like: bool,
-
-    #[serde(default = "models_list_url_default_set")]
-    pub models_list_fetch_url: String,
-
-    #[serde(default = "completions_url_default_set")]
-    pub completions_url: String,
-
-    #[serde(default = "responses_url_default_set")]
-    pub responses_url: String,
-
-    #[serde(default = "default_thinkable_set")]
-    pub default_thinkable: bool,
-
-    #[serde(default = "use_as_default_set")]
-    pub use_as_default: bool,
-}
-
-fn default_thinkable_set() -> bool {
-    false
-}
-
-fn use_as_default_set() -> bool {
-    true
-}
-
-fn models_list_url_default_set() -> String {
-    "/models".to_string()
-}
-
-fn openai_like_default_set() -> bool {
-    true
-}
-
-fn completions_url_default_set() -> String {
-    "/chat/completions".to_string()
-}
-
-fn responses_url_default_set() -> String {
-    "/responses".to_string()
 }

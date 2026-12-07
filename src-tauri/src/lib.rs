@@ -1,9 +1,16 @@
+mod custom_err;
 mod data;
-mod llm_cfg;
-
-use crate::data::all_methods::{DataState, embed_and_index_chunks, init_data, save_file, search_in_txt, setup_logger};
-use crate::data::structs::ChunkMetadata;
+use crate::data::data_methods::{
+    DataState, embed_and_index_chunks, init_data, save_file, search_in_txt, setup_logger,
+};
+use crate::data::structs::{ChatState, ChunkMetadata};
+use data::ai_api::{
+    add_or_update_a_prompt, add_update_llm_provider, cancel_current_chat, chat_with_agent_comp,
+    delete_a_prompt, get_all_prompts, list_ai_providers, list_llm_by_provider,
+};
 use log::{error, info};
+use parking_lot::Mutex as ParkingLock;
+use std::collections::HashMap;
 use tauri::{Manager, State};
 
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
@@ -91,12 +98,27 @@ pub fn run() {
 
             app.manage(init_data());
 
+            app.manage(ChatState {
+                cancel_token: ParkingLock::new(HashMap::new()),
+            });
             Ok(())
         })
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![greet, set_work_dir, search_in])
+        .invoke_handler(tauri::generate_handler![
+            greet,
+            set_work_dir,
+            search_in,
+            list_ai_providers,
+            list_llm_by_provider,
+            chat_with_agent_comp,
+            add_or_update_a_prompt,
+            delete_a_prompt,
+            get_all_prompts,
+            cancel_current_chat,
+            add_update_llm_provider
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

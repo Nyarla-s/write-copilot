@@ -1,4 +1,4 @@
-pub(crate) mod all_methods;
+pub(crate) mod data_methods;
 mod db_sqlite;
 mod file_reader;
 mod txt_tantivy;
@@ -7,3 +7,6 @@ mod txt_splitter;
 pub(crate) mod structs;
 mod txt_embedding;
 mod reranker;
+pub mod ai_api;
+mod initializer;
+mod ai_methods;

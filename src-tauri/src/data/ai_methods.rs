@@ -1,0 +1,312 @@
+use crate::custom_err::apperror::AppError;
+use crate::data::initializer::{API_KEYS, MODEL_LISTS, get_models_or_empty, initialize_llm_cfg};
+use log::{debug, info};
+use parking_lot::RwLock;
+use rig::AgentBuilder;
+use rig_core::providers::openai::OpenAIConfig;
+use serde_json::to_string as to_json;
+use std::collections::HashMap;
+use std::fs;
+use std::sync::Arc;
+
+use crate::data::db_sqlite::Database;
+use crate::data::structs::{ChatRequestDto, ChatState, LLMConfigIn, Prompt};
+use tauri::State;
+use time::OffsetDateTime;
+use tokio_util::sync::CancellationToken;
+use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, Value};
+
+pub fn list_providers() -> Result<Vec<String>, AppError> {
+    let providers: Vec<String> = API_KEYS.read().keys().cloned().collect();
+    if providers.len() == 0 {
+        return Err(AppError::ValidationError(
+            "no providers found, check keys.toml".to_string(),
+        ));
+    }
+    Ok(providers)
+}
+
+pub async fn list_model_by_provider(provider: &str) -> Result<Vec<String>, AppError> {
+    let _ = initialize_llm_cfg().await;
+    Ok(get_models_or_empty(provider.to_lowercase().as_str()))
+}
+
+pub async fn cancel_request(
+    con_id: &str,
+    chat_state: State<'_, ChatState>,
+) -> Result<String, AppError> {
+    let token = chat_state.cancel_token.lock().remove(con_id);
+    if let Some(token) = token {
+        token.cancel();
+        Ok("canceled".to_string())
+    } else {
+        Ok("chat completed, not canceled".to_string())
+    }
+}
+
+const DEFAULT_PROMPT: &str = r#"你接受到的信息有两部分组成,一部分是 user_message 这是用户的输入,
+        一部分是 write_hint 这是仿写的对象. 根据仿写的对象对用户的输入进行扩写,大约扩写80字"#;
+
+pub async fn chat_with_agent_competition(
+    state: State<'_, ChatState>,
+    chat_payload: ChatRequestDto,
+    db: Arc<Database>,
+) -> Result<String, AppError> {
+    info!("chat_payload {:?}", chat_payload.write_hint);
+    let cancel_token = CancellationToken::new();
+    {
+        let mut cancel_token_map = state.cancel_token.lock();
+        cancel_token_map.insert(chat_payload.conversion_id.clone(), cancel_token.clone());
+    }
+
+    let provider = chat_payload.provider.clone();
+    let cfg = API_KEYS.read().get(&provider).cloned();
+    if cfg.is_none() {
+        return Err(AppError::ValidationError(format!(
+            "not configured provider {}",
+            provider
+        )));
+    }
+    let config = cfg.clone().unwrap();
+    let key = config.api_key.clone();
+    let base = config.base_url.clone();
+    let config = OpenAIConfig::new(key).with_base_url(base).client();
+    let model = config.completion(chat_payload.model_name);
+
+    let prompt_fromdb = db.get_prompt_by_id(chat_payload.prompt_id)?;
+
+    let prompt = if let Some(prompt_fromdb) = prompt_fromdb {
+        &format!("{}, {}", prompt_fromdb.content, DEFAULT_PROMPT)
+    } else {
+        DEFAULT_PROMPT
+    };
+
+    let mut user_msg: HashMap<&str, Vec<String>> = HashMap::new();
+    user_msg.insert("user_message", vec![chat_payload.user_message]);
+    user_msg.insert("write_hint", chat_payload.write_hint);
+    let agent = AgentBuilder::new(model).preamble(&*prompt).build();
+    debug!("start ask ai ");
+    let result = tokio::select! {
+        res = agent.prompt(to_json(&user_msg)?) => {
+            res.map_err(|e| AppError::ThirdPartyAiError(format!("prompt err: {}", e)))
+        }
+        _ = cancel_token.cancelled() => {
+            Err(AppError::RequestCancelled)
+        }
+    };
+
+    state
+        .cancel_token
+        .lock()
+        .remove(&chat_payload.conversion_id);
+
+    let answer = result?;
+    // answer.usage
+    debug!(
+        " ------------------------------------------------------answer {:?} ",
+        answer
+    );
+
+    info!("message {:?}", answer.output());
+    Ok(answer.output())
+}
+
+pub async fn add_prompt(prompt_pay_load: &Prompt, db: Arc<Database>) -> Result<i64, AppError> {
+    if let Some(id_up) = prompt_pay_load.id {
+        let res = db.update_prompt_by_id(
+            id_up,
+            &prompt_pay_load.name,
+            &prompt_pay_load.summary,
+            &prompt_pay_load.content,
+            None,
+        )?;
+        Ok(res.id)
+    } else {
+        let former_prompt = db.get_prompt_by_name(&prompt_pay_load.name)?;
+
+        if let Some(f_prompt) = former_prompt {
+            let _ = db.del_prompt_by_name_physic(&f_prompt.name)?;
+        };
+
+        let res = db.insert_prompt(
+            &prompt_pay_load.name,
+            &prompt_pay_load.summary,
+            &prompt_pay_load.content,
+        )?;
+        Ok(res)
+    }
+}
+
+pub async fn delete_prompt(prompt_pay_load: &Prompt, db: Arc<Database>) -> Result<i64, AppError> {
+    info!("delete_prompt {:?}", prompt_pay_load);
+    if let Some(id_up) = prompt_pay_load.id {
+        let res = db.update_prompt_by_id(
+            id_up,
+            &*prompt_pay_load.name,
+            &*prompt_pay_load.summary,
+            &*prompt_pay_load.content,
+            Some(OffsetDateTime::now_utc()),
+        )?;
+        Ok(res.id)
+    } else {
+        Ok(0)
+    }
+}
+
+pub async fn get_all_prompt_from_db(db: Arc<Database>) -> Result<Vec<Prompt>, AppError> {
+    let raw_list = db.get_all_prompts()?;
+    let res: Vec<Prompt> = raw_list
+        .iter()
+        .map(|item| Prompt {
+            id: Option::from(item.id),
+            name: item.name.clone(),
+            summary: item.summary.clone(),
+            content: item.content.clone(),
+        })
+        .collect();
+    Ok(res)
+}
+
+pub async fn add_or_update_llm_cfg(cfg: &LLMConfigIn) -> Result<String, AppError> {
+    let config_dir = dirs_next::home_dir()
+        .ok_or_else(|| AppError::ParseError("无法获取用户主目录".to_string()))?
+        .join(".lb_agent")
+        .join("llm_key");
+
+    fs::create_dir_all(&config_dir)?;
+
+    let config_path = config_dir.join("keys.toml");
+    let temp_path = config_path.with_extension("tmp");
+    let bak_path = config_path.with_extension("bak");
+
+    let content = fs::read_to_string(&config_path).unwrap_or_default();
+    let mut doc = content
+        .parse::<DocumentMut>()
+        .map_err(|e| AppError::ParseError(format!("load toml cfg failed: {}", e)))?;
+
+    let p_name = cfg.provider_name.trim().to_lowercase();
+    let mut found = false;
+
+    let create_new_table = |c: &LLMConfigIn| {
+        let mut table = Table::new();
+        table["api_key"] = Item::Value(Value::from(c.api_key.trim()));
+        table["base_url"] = Item::Value(Value::from(c.base_url.trim()));
+        table["provider_name"] = Item::Value(Value::from(c.provider_name.trim()));
+
+        if let Some(model_list_url) = &c.models_list_fetch_url {
+            table["models_list_fetch_url"] = Item::Value(Value::from(model_list_url.trim()));
+        }
+
+        if let Some(completions_url) = &c.completions_url {
+            table["completions_url"] = Item::Value(Value::from(completions_url.trim()));
+        }
+
+        table
+    };
+
+    if let Some(cfgs_array) = doc
+        .get_mut("cfgs")
+        .and_then(|item| item.as_array_of_tables_mut())
+    {
+        for table in cfgs_array.iter_mut() {
+            let is_match = table
+                .get("provider_name")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_lowercase() == p_name)
+                .unwrap_or(false);
+
+            if is_match {
+                set_value_preserve_decor(table, "api_key", Value::from(cfg.api_key.trim()));
+                set_value_preserve_decor(table, "base_url", Value::from(cfg.base_url.trim()));
+
+                if let Some(model_list_url) = &cfg.models_list_fetch_url {
+                    set_value_preserve_decor(
+                        table,
+                        "models_list_fetch_url",
+                        Value::from(model_list_url.trim()),
+                    );
+                }
+
+                if let Some(completions_url) = &cfg.completions_url {
+                    set_value_preserve_decor(
+                        table,
+                        "completions_url",
+                        Value::from(completions_url.trim()),
+                    );
+                }
+
+                found = true;
+                break;
+            }
+        }
+
+        if !found {
+            cfgs_array.push(create_new_table(cfg));
+        }
+    } else {
+        // 如果文档中根本没有 [[cfgs]]，则初始化一个
+        let mut array = ArrayOfTables::new();
+        array.push(create_new_table(cfg));
+        doc["cfgs"] = Item::ArrayOfTables(array);
+    }
+
+    let new_content = doc.to_string();
+
+    // 保存临时文件
+    fs::write(&temp_path, new_content)?;
+
+    // 备份源文件
+    if config_path.exists() {
+        let _ = fs::copy(&config_path, &bak_path);
+    }
+
+    if let Err(_) = fs::rename(&temp_path, &config_path) {
+        if config_path.exists() {
+            let _ = fs::remove_file(&config_path);
+        }
+        fs::rename(&temp_path, &config_path)?;
+    }
+
+    reload_all_config().await?;
+
+    Ok("success".to_string())
+}
+
+/// 写入值时，如果 key 已存在，保留其原有的注释(decor)和前缀空白
+fn set_value_preserve_decor(table: &mut Table, key: &str, new_value: Value) {
+    if let Some(existing) = table.get_mut(key) {
+        // key 已存在：保留原有 decor（注释、前缀空白等）
+        if let Some(val) = existing.as_value_mut() {
+            let decor = val.decor().clone();
+            *val = new_value;
+            *val.decor_mut() = decor;
+        } else {
+            // 如果原来不是 value（不太可能），直接覆盖
+            table[key] = Item::Value(new_value);
+        }
+    } else {
+        // key 不存在：直接插入
+        table[key] = Item::Value(new_value);
+    }
+}
+
+pub async fn reload_all_config() -> Result<(), AppError> {
+    let new_keys = crate::data::initializer::load_api_key_from_env()?;
+    {
+        let mut guard = API_KEYS.write();
+        *guard = new_keys;
+    }
+
+    let new_models = crate::data::initializer::fetch_models().await?;
+
+    if let Some(models_lock) = MODEL_LISTS.get() {
+        let mut guard = models_lock.write();
+        *guard = new_models;
+    } else {
+        let _ = MODEL_LISTS
+            .get_or_init(|| async { RwLock::new(new_models) })
+            .await;
+    }
+
+    Ok(())
+}

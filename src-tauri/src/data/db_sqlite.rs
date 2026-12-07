@@ -1,9 +1,10 @@
+use crate::data::structs::{ChunkMetadata, PromptDBOut};
 use anyhow::Result;
+use log::debug;
 use rusqlite::{Connection, params};
 use std::path::Path;
 use std::sync::Mutex;
-use log::debug;
-use crate::data::structs::ChunkMetadata;
+use time::OffsetDateTime;
 
 // 定义数据库管理器，包含独立的读写连接
 pub struct Database {
@@ -41,6 +42,15 @@ impl Database {
             -- 2. 创建索引 (如果不存在)
             CREATE INDEX IF NOT EXISTS idx_chunks_source_file_path ON chunks(source_file_path);
             CREATE INDEX IF NOT EXISTS idx_chunks_embed ON chunks(embed);
+
+
+            CREATE TABLE IF NOT EXISTS prompts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            summary TEXT NOT NULL DEFAULT '',
+            content TEXT NOT NULL DEFAULT '',
+            deleted_at INTEGER);
+
             ",
         )?;
 
@@ -62,7 +72,6 @@ impl Database {
 
     /// 3. 批量写入 Chunks (必须使用事务，否则 70 万条数据会写几个小时)
     pub fn insert_chunks_batch(&self, chunks: &[ChunkMetadata]) -> Result<()> {
-
         debug!("Inserting chunks batch start");
 
         let conn = self.writer.lock().expect("Failed to lock database writer");
@@ -73,10 +82,10 @@ impl Database {
         // 预编译 SQL 语句 (避免在循环中重复解析 SQL)
         {
             let mut stmt = tx.prepare(
-            "INSERT OR REPLACE INTO chunks
+                "INSERT OR REPLACE INTO chunks
             (chunk_id, source_file_path, file_name, file_hash, chunk_index, start_char_offset, end_char_offset, content, prev_chunk_id, next_chunk_id, embed)
             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)"
-        )?;
+            )?;
 
             for chunk in chunks {
                 stmt.execute(params![
@@ -106,10 +115,7 @@ impl Database {
     // ================= 查 (Read) =================
 
     /// 4. 根据 ID 列表批量查询 (用于 Rerank 前提取原文)
-    pub fn get_chunks_by_ids(
-        &self,
-        chunk_ids: &[String],
-    ) -> Result<Vec<ChunkMetadata>> {
+    pub fn get_chunks_by_ids(&self, chunk_ids: &[String]) -> Result<Vec<ChunkMetadata>> {
         if chunk_ids.is_empty() {
             return Ok(Vec::new());
         }
@@ -157,7 +163,7 @@ impl Database {
         file_path: &str,
         con: Connection,
     ) -> Result<Vec<ChunkMetadata>> {
-        let mut stmt =con.prepare(
+        let mut stmt = con.prepare(
             "SELECT chunk_id, source_file_path, file_name, file_hash, chunk_index, start_char_offset, end_char_offset, content, prev_chunk_id, next_chunk_id, embed
              FROM chunks WHERE source_file_path = ?1 ORDER BY chunk_index ASC"
         )?;
@@ -196,7 +202,9 @@ impl Database {
         let conn = self.writer.lock().expect("Failed to lock database writer");
 
         // 动态生成占位符
-        let placeholders: Vec<String> = (2..=chunk_ids.len() + 1).map(|i| format!("?{}", i)).collect();
+        let placeholders: Vec<String> = (2..=chunk_ids.len() + 1)
+            .map(|i| format!("?{}", i))
+            .collect();
         let sql = format!(
             "UPDATE chunks SET embed = ?1 WHERE chunk_id IN ({})",
             placeholders.join(",")
@@ -205,7 +213,8 @@ impl Database {
         let mut stmt = conn.prepare(&sql)?;
 
         // 构建参数列表
-        let mut params_vec: Vec<&dyn rusqlite::types::ToSql> = Vec::with_capacity(chunk_ids.len() + 1);
+        let mut params_vec: Vec<&dyn rusqlite::types::ToSql> =
+            Vec::with_capacity(chunk_ids.len() + 1);
         let embed_value: i32 = if embed { 1 } else { 0 };
         params_vec.push(&embed_value);
         for id in chunk_ids {
@@ -255,5 +264,123 @@ impl Database {
             .collect::<rusqlite::Result<Vec<_>>>()?;
 
         Ok(chunks)
+    }
+
+    pub fn update_prompt_by_id(
+        &self,
+        id: i64,
+        name: &str,
+        summary: &str,
+        content: &str,
+        deleted_at: Option<OffsetDateTime>,
+    ) -> std::result::Result<PromptDBOut, rusqlite::Error> {
+        let deleted_at_ts = deleted_at.map(|dt| dt.unix_timestamp());
+
+        let conn = self.writer.lock().expect("Failed to lock database reader");
+        conn.execute(
+            "UPDATE prompts SET name = ?1, summary = ?2, content = ?3, deleted_at = ?4 WHERE id = ?5",
+            params![name, summary, content, deleted_at_ts, id],
+        )?;
+        conn.query_row(
+            "SELECT id, name, summary, content FROM prompts WHERE id = ?1",
+            params![id],
+            |row| {
+                Ok(PromptDBOut {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    summary: row.get(2)?,
+                    content: row.get(3)?,
+                })
+            },
+        )
+    }
+
+    pub fn insert_prompt(
+        &self,
+        name: &str,
+        summary: &str,
+        content: &str,
+    ) -> std::result::Result<i64, rusqlite::Error> {
+        let conn = self.writer.lock().expect("Failed to lock database reader");
+
+        conn.execute(
+            "INSERT INTO prompts (name, summary, content) VALUES (?1, ?2, ?3)",
+            params![name, summary, content],
+        )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    /// 根据 id 查找 prompt
+    pub fn get_prompt_by_id(
+        &self,
+        id: i64,
+    ) -> std::result::Result<Option<PromptDBOut>, rusqlite::Error> {
+        let conn = self.reader.lock().expect("Failed to lock database reader");
+        let mut stmt =
+            conn.prepare("SELECT id, name, summary, content FROM prompts WHERE id = ?1")?;
+        let result = stmt.query_row(params![id], |row| {
+            Ok(PromptDBOut {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                summary: row.get(2)?,
+                content: row.get(3)?,
+            })
+        });
+        match result {
+            Ok(prompt) => Ok(Some(prompt)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn del_prompt_by_name_physic(
+        &self,
+        name: &str,
+    ) -> std::result::Result<i64, rusqlite::Error> {
+        let conn = self.writer.lock().expect("Failed to lock database reader");
+        let affected = conn.execute("DELETE FROM prompts WHERE name = ?1", params![name])?;
+        Ok(affected as i64)
+    }
+
+    /// 全量获取所有 prompt 记录
+    pub fn get_all_prompts(&self) -> std::result::Result<Vec<PromptDBOut>, rusqlite::Error> {
+        let conn = self.reader.lock().expect("Failed to lock database reader");
+        let mut stmt = conn.prepare(
+                "SELECT id, name, summary, content FROM prompts WHERE deleted_at IS NULL ORDER BY id ASC",
+            )?;
+        let prompts = stmt
+            .query_map([], |row| {
+                Ok(PromptDBOut {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    summary: row.get(2)?,
+                    content: row.get(3)?,
+                })
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(prompts)
+    }
+
+    /// 根据 name 查找 prompt
+    pub fn get_prompt_by_name(
+        &self,
+        name: &str,
+    ) -> std::result::Result<Option<PromptDBOut>, rusqlite::Error> {
+        let conn = self.reader.lock().expect("Failed to lock database reader");
+        let mut stmt =
+            conn.prepare("SELECT id, name, summary, content FROM prompts WHERE name = ?1")?;
+        let result = stmt.query_row(params![name], |row| {
+            Ok(PromptDBOut {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                summary: row.get(2)?,
+                content: row.get(3)?,
+            })
+        });
+        match result {
+            Ok(prompt) => Ok(Some(prompt)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 }

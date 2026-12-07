@@ -78,7 +78,6 @@ fn get_all_txt_file(root: &str) -> Vec<PathBuf> {
     find_dirs_with_extension(root, "txt")
 }
 
-
 /// 批量向量化并写入 Usearch 索引
 /// 这是一个耗时操作，适合在数据库保存完成后异步执行
 /// 从数据库中分批获取 embed=false 的 chunks，每批 32 个
@@ -103,17 +102,23 @@ pub async fn embed_and_index_chunks<R: Runtime>(
         return Ok(());
     }
 
-    info!("开始批量向量化，共 {} 个 chunks，每批 {} 个...", total_unembedded, BATCH_SIZE);
+    info!(
+        "开始批量向量化，共 {} 个 chunks，每批 {} 个...",
+        total_unembedded, BATCH_SIZE
+    );
     let started_embed = std::time::Instant::now();
     let mut processed_count = 0;
 
     // 发送向量化开始进度
-    let _ = app.emit("embed-progress", serde_json::json!({
-        "phase": "start",
-        "current": 0,
-        "total": total_unembedded,
-        "message": format!("开始向量化 {} 个 chunks", total_unembedded)
-    }));
+    let _ = app.emit(
+        "embed-progress",
+        serde_json::json!({
+            "phase": "start",
+            "current": 0,
+            "total": total_unembedded,
+            "message": format!("开始向量化 {} 个 chunks", total_unembedded)
+        }),
+    );
 
     // 循环分批处理
     loop {
@@ -187,14 +192,14 @@ pub async fn embed_and_index_chunks<R: Runtime>(
 
                 // 5. 保存 Usearch 索引到磁盘
                 let started_save = std::time::Instant::now();
-                
+
                 // 先销毁读取引擎，释放 mmap 文件锁，避免写入引擎保存时文件被锁定
                 r_usearch_engine.destroy().map_err(|e| {
                     let message = format!("Usearch 读取引擎销毁失败: {}", e);
                     error!("{}", message);
                     message
                 })?;
-                
+
                 w_usearch_engine.save().map_err(|e| {
                     let message = format!("Usearch 保存失败: {}", e);
                     error!("{}", message);
@@ -228,34 +233,43 @@ pub async fn embed_and_index_chunks<R: Runtime>(
                 Ok::<usize, String>(batch_size)
             }
         })
-        .await
-        .map_err(|e| format!("异步任务崩溃: {}", e))?;
+            .await
+            .map_err(|e| format!("异步任务崩溃: {}", e))?;
 
         match result {
             Ok(batch_processed) => {
                 processed_count += batch_processed;
-                info!("本批处理完成，累计处理 {}/{}", processed_count, total_unembedded);
+                info!(
+                    "本批处理完成，累计处理 {}/{}",
+                    processed_count, total_unembedded
+                );
             }
             Err(e) => {
                 // 发送失败进度
-                let _ = app.emit("embed-progress", serde_json::json!({
-                    "phase": "error",
-                    "current": processed_count,
-                    "total": total_unembedded,
-                    "message": format!("向量化失败: {}", e)
-                }));
+                let _ = app.emit(
+                    "embed-progress",
+                    serde_json::json!({
+                        "phase": "error",
+                        "current": processed_count,
+                        "total": total_unembedded,
+                        "message": format!("向量化失败: {}", e)
+                    }),
+                );
                 return Err(e);
             }
         }
     }
 
     // 发送完成进度
-    let _ = app.emit("embed-progress", serde_json::json!({
-        "phase": "complete",
-        "current": processed_count,
-        "total": total_unembedded,
-        "message": format!("向量化完成！共处理 {} 个 chunks", processed_count)
-    }));
+    let _ = app.emit(
+        "embed-progress",
+        serde_json::json!({
+            "phase": "complete",
+            "current": processed_count,
+            "total": total_unembedded,
+            "message": format!("向量化完成！共处理 {} 个 chunks", processed_count)
+        }),
+    );
 
     info!(
         "批量向量化完成，共处理 {} 个 chunks，总耗时 {:?}",
@@ -273,18 +287,18 @@ pub fn save_file<R: Runtime>(
 ) -> Result<Vec<ChunkMetadata>, String> {
     let all_txt_file = get_all_txt_file(root);
     let total_files = all_txt_file.len();
-    info!(
-        " 发现 {} 个 TXT 文件，开始全链路处理...",
-        total_files
-    );
+    info!(" 发现 {} 个 TXT 文件，开始全链路处理...", total_files);
 
     // 发送初始进度
-    let _ = app.emit("save-progress", serde_json::json!({
-        "phase": "start",
-        "current": 0,
-        "total": total_files,
-        "message": format!("开始处理 {} 个文件", total_files)
-    }));
+    let _ = app.emit(
+        "save-progress",
+        serde_json::json!({
+            "phase": "start",
+            "current": 0,
+            "total": total_files,
+            "message": format!("开始处理 {} 个文件", total_files)
+        }),
+    );
 
     let mut indexed_chunks = 0usize;
     let mut failed_files = 0usize;
@@ -346,12 +360,15 @@ pub fn save_file<R: Runtime>(
     info!("所有文件处理完毕，开始提交全局索引...");
 
     // 发送提交进度
-    let _ = app.emit("save-progress", serde_json::json!({
-        "phase": "committing",
-        "current": total_files,
-        "total": total_files,
-        "message": "提交索引..."
-    }));
+    let _ = app.emit(
+        "save-progress",
+        serde_json::json!({
+            "phase": "committing",
+            "current": total_files,
+            "total": total_files,
+            "message": "提交索引..."
+        }),
+    );
 
     // 提交 Tantivy
     let started_commit = std::time::Instant::now();
@@ -363,18 +380,18 @@ pub fn save_file<R: Runtime>(
     info!("💾 Tantivy 提交成功，耗时 {:?}", started_commit.elapsed());
 
     // 发送完成进度
-    let _ = app.emit("save-progress", serde_json::json!({
-        "phase": "complete",
-        "current": total_files,
-        "total": total_files,
-        "message": format!("数据库入库完成！共处理 {} 个 chunks", indexed_chunks)
-    }));
+    let _ = app.emit(
+        "save-progress",
+        serde_json::json!({
+            "phase": "complete",
+            "current": total_files,
+            "total": total_files,
+            "message": format!("数据库入库完成！共处理 {} 个 chunks", indexed_chunks)
+        }),
+    );
 
     if failed_files > 0 {
-        return Err(format!(
-            "处理已完成，但有 {} 个文件处理失败",
-            failed_files
-        ));
+        return Err(format!("处理已完成，但有 {} 个文件处理失败", failed_files));
     }
 
     info!(

@@ -35,10 +35,6 @@ anyhow = "1.0.102"
 time = { version = "0.3.55", features = ["serde", "formatting", "parsing", "local-offset"] }
 fern = "0.7"
 text-splitter = "0.33.1"
-# 用于生成唯一的 chunk_id
-uuid = { version = "1.29.2", features = ["v4"] }
-# 用于文件名提取
-path-absolutize = "4.0.1"
 rayon = "1.12"
 rusqlite = { version = "0.41.1", features = ["bundled"] }
 tantivy = "0.22"
@@ -54,8 +50,12 @@ usearch = { version = "2.26.6", default-features = false }
 reqwest = { version = "0.13.4", features = ["json"] }
 parking_lot = "0.12.5"
 toml_edit = { version = "0.22", features = ["serde"] }
-tokio = "1.54.1"
 toml = "0.8.23"
+thiserror = "2.0.21"
+rig = "0.44.0"
+tokio-util = "0.7.20"
+tokio = { version = "1.52.3", features = ["macros", "rt-multi-thread"] }
+rig-core = "0.44.0"
 
 # 用于解析 config.son
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
