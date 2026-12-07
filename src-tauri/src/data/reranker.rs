@@ -57,11 +57,21 @@ impl RerankEngine {
         let model = BertModel::load(model_vb, &config)?;
 
         // 🌟 加载分类头 (Classifier)
-        // bge-reranker 的输出层通常命名为 "classifier"
+        // bge-reranker-v2-m3 的结构可能是:
+        // - classifier.dense (1024x1024 中间层) + classifier.out_proj (1x1024 输出层)
+        // - 或者直接 classifier.weight (1x1024)
         let classifier_vb = if vb.contains_tensor("classifier.weight") {
+            // 标准 BERT 格式
             vb.pp("classifier")
+        } else if vb.contains_tensor("classifier.out_proj.weight") {
+            // bge-reranker-v2-m3: 使用 out_proj 作为最终输出层
+            vb.pp("classifier").pp("out_proj")
+        } else if vb.contains_tensor("classifier.output.weight") {
+            // 某些变体使用 output
+            vb.pp("classifier").pp("output")
         } else {
-            vb.clone() // fallback
+            // fallback: 尝试根命名空间
+            vb.clone()
         };
 
         // 创建一个从 hidden_size (如 1024) 到 1 的线性层
@@ -81,7 +91,7 @@ impl RerankEngine {
         &self,
         query: &str,
         candidates: &[String],
-        batch_size: usize, 
+        batch_size: usize,
     ) -> Result<Vec<RerankResult>> {
         if candidates.is_empty() {
             return Ok(vec![]);
@@ -104,23 +114,38 @@ impl RerankEngine {
                 .map_err(|e| anyhow::anyhow!("Tokenize 失败: {}", e))?;
 
             let current_batch_size = batch.len();
-            let max_len = encodings[0].get_ids().len();
 
-            // 2. 构建张量
+            // 🌟 找到所有编码中的最大长度（不同样本可能有不同长度）
+            let max_len = encodings
+                .iter()
+                .map(|e| e.get_ids().len())
+                .max()
+                .unwrap_or(0);
+
+            // 2. 构建张量（需要填充到相同长度）
             let mut input_ids_vec = Vec::with_capacity(current_batch_size * max_len);
             let mut attention_mask_vec = Vec::with_capacity(current_batch_size * max_len);
             let mut token_type_ids_vec = Vec::with_capacity(current_batch_size * max_len);
 
             for encoding in &encodings {
-                // 1. input_ids
-                input_ids_vec.extend(encoding.get_ids().iter().map(|&x| x as i64));
+                let ids = encoding.get_ids();
+                let attention_mask = encoding.get_attention_mask();
+                let type_ids = encoding.get_type_ids();
 
-                // 2. attention_mask
-                attention_mask_vec.extend(encoding.get_attention_mask().iter().map(|&x| x as i64));
+                let seq_len = ids.len();
+                let pad_len = max_len - seq_len;
 
-                // 3. 🌟 修复 token_type_ids：直接获取 &[u32] 并转换，无需 Option 判断
-                let tt_ids = encoding.get_type_ids();
-                token_type_ids_vec.extend(tt_ids.iter().map(|&x| x as i64));
+                // 1. input_ids: 复制实际内容 + 填充 0 (PAD token)
+                input_ids_vec.extend(ids.iter().map(|&x| x as i64));
+                input_ids_vec.extend(std::iter::repeat(0i64).take(pad_len));
+
+                // 2. attention_mask: 实际位置为 1，填充位置为 0
+                attention_mask_vec.extend(attention_mask.iter().map(|&x| x as i64));
+                attention_mask_vec.extend(std::iter::repeat(0i64).take(pad_len));
+
+                // 3. token_type_ids: 复制实际内容 + 填充 0
+                token_type_ids_vec.extend(type_ids.iter().map(|&x| x as i64));
+                token_type_ids_vec.extend(std::iter::repeat(0i64).take(pad_len));
             }
 
             let input_ids =
@@ -145,6 +170,9 @@ impl RerankEngine {
             // 4. 🌟 提取 [CLS] Token 的向量 (序列的第 0 个位置)
             let cls_embeddings = embeddings.narrow(1, 0, 1)?.squeeze(1)?;
             // cls_embeddings 形状: [batch_size, hidden_size]
+
+            // 🌟 确保张量是连续的，避免 matmul 失败
+            let cls_embeddings = cls_embeddings.contiguous()?;
 
             // 5. 通过分类头 (Linear) 得到 Logits
             let logits = self.classifier.forward(&cls_embeddings)?;

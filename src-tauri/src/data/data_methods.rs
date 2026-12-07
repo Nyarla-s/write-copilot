@@ -38,7 +38,13 @@ pub fn init_data() -> DataState {
     let w_usearch_engine =
         Arc::from(UsearchEngine::new_for_ingestion(&usearch_path, 1024).unwrap());
     let r_usearch_engine = Arc::from(UsearchEngine::new_for_search(&usearch_path, 1024).unwrap());
-
+    let res = RerankEngine::new(&rerank_path);
+    match res {
+        Ok(_) => {}
+        Err(e) => {
+            error!("rerank start failed{}", e);
+        }
+    }
     DataState {
         db: Arc::from(Database::new(&db_path).unwrap()),
         tantivy_engine: Arc::from(TantivyEngine::new(&tantivy_path, 100_000_000).unwrap()),
@@ -543,7 +549,61 @@ pub fn search_in_txt(
     result.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
 
     info!(
-        "混合检索完成，返回 {} 条，总耗时 {:?}",
+        "混合检索完成，返回 {} 条，耗时 {:?}",
+        result.len(),
+        started.elapsed()
+    );
+
+    // 6. Rerank 精排（如果启用）
+    if use_rerank && !result.is_empty() {
+        info!("开始 Rerank 精排...");
+        let started_rerank = std::time::Instant::now();
+
+        // 提取所有 chunk 的 content 作为 candidates
+        let candidates: Vec<String> = result
+            .iter()
+            .map(|(chunk, _)| chunk.content.clone())
+            .collect();
+
+        // 调用 rerank 引擎进行精排
+        match rerank_engine.rerank(key_word, &candidates, 16) {
+            Ok(rerank_results) => {
+                info!(
+                    "Rerank 完成，返回 {} 条结果，耗时 {:?}",
+                    rerank_results.len(),
+                    started_rerank.elapsed()
+                );
+
+                // 根据 rerank 结果重新排序
+                // rerank_results 已经按 score 降序排序，index 对应 candidates 的原始索引
+                let mut reranked_result: Vec<(ChunkMetadata, f32)> = rerank_results
+                    .into_iter()
+                    .filter_map(|rerank_result| {
+                        if rerank_result.index < result.len() {
+                            // 使用 rerank 的 score 作为新的排序分数
+                            Some((result[rerank_result.index].0.clone(), rerank_result.score))
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+
+                info!(
+                    "Rerank 精排完成，返回 {} 条，总耗时 {:?}",
+                    reranked_result.len(),
+                    started.elapsed()
+                );
+                return Ok(reranked_result);
+            }
+            Err(e) => {
+                error!("Rerank 失败，降级为混合检索结果: {}", e);
+                // Rerank 失败时继续使用混合检索的结果
+            }
+        }
+    }
+
+    info!(
+        "检索完成，返回 {} 条，总耗时 {:?}",
         result.len(),
         started.elapsed()
     );
