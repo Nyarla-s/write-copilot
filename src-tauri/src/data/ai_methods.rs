@@ -10,7 +10,7 @@ use std::fs;
 use std::sync::Arc;
 
 use crate::data::db_sqlite::Database;
-use crate::data::structs::{ChatRequestDto, ChatState, LLMConfigIn, Prompt};
+use crate::data::structs::{ChatRequestDto, ChatState, LLMConfig, LLMConfigIn, Prompt};
 use tauri::State;
 use time::OffsetDateTime;
 use tokio_util::sync::CancellationToken;
@@ -18,11 +18,6 @@ use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, Value};
 
 pub fn list_providers() -> Result<Vec<String>, AppError> {
     let providers: Vec<String> = API_KEYS.read().keys().cloned().collect();
-    if providers.len() == 0 {
-        return Err(AppError::ValidationError(
-            "no providers found, check keys.toml".to_string(),
-        ));
-    }
     Ok(providers)
 }
 
@@ -168,9 +163,10 @@ pub async fn get_all_prompt_from_db(db: Arc<Database>) -> Result<Vec<Prompt>, Ap
 }
 
 pub async fn add_or_update_llm_cfg(cfg: &LLMConfigIn) -> Result<String, AppError> {
+    debug!("add_or_update_llm_cfg {}", cfg.provider_name);
     let config_dir = dirs_next::home_dir()
         .ok_or_else(|| AppError::ParseError("无法获取用户主目录".to_string()))?
-        .join(".lb_agent")
+        .join(".writer-copilot")
         .join("llm_key");
 
     fs::create_dir_all(&config_dir)?;
@@ -252,9 +248,11 @@ pub async fn add_or_update_llm_cfg(cfg: &LLMConfigIn) -> Result<String, AppError
 
     let new_content = doc.to_string();
 
+    debug!("add_or_update_llm_cfg {}  保存临时文件", new_content.len());
     // 保存临时文件
     fs::write(&temp_path, new_content)?;
 
+    debug!("add_or_update_llm_cfg 保存临时文件完成 ");
     // 备份源文件
     if config_path.exists() {
         let _ = fs::copy(&config_path, &bak_path);
@@ -264,11 +262,12 @@ pub async fn add_or_update_llm_cfg(cfg: &LLMConfigIn) -> Result<String, AppError
         if config_path.exists() {
             let _ = fs::remove_file(&config_path);
         }
+        debug!("add_or_update_llm_cfg 保存正式文件完成 ");
         fs::rename(&temp_path, &config_path)?;
     }
 
     reload_all_config().await?;
-
+    debug!("reload_all_config  ");
     Ok("success".to_string())
 }
 

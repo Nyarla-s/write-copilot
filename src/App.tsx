@@ -20,6 +20,8 @@ import {
   Card,
   Loader,
   Progress,
+  Select,
+  Modal,
 } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 
@@ -57,6 +59,19 @@ interface EmbedProgressEvent {
   message: string;
 }
 
+// LLM Provider 配置
+interface LLMConfigIn {
+  api_key: string;
+  base_url: string;
+  provider_name: string;
+  openai_like?: boolean;
+  models_list_fetch_url?: string;
+  completions_url?: string;
+  responses_url?: string;
+  default_thinkable?: boolean;
+  use_as_default?: boolean;
+}
+
 function App() {
   const [greetMsg, setGreetMsg] = useState("");
   const [name, setName] = useState("");
@@ -76,6 +91,24 @@ function App() {
   // 向量化进度相关状态
   const [embedProgress, setEmbedProgress] = useState<EmbedProgressEvent | null>(null);
   const [isEmbedding, setIsEmbedding] = useState(false);
+
+  // AI Providers 下拉框状态
+  const [providers, setProviders] = useState<string[]>([]);
+  const [selectedProvider, setSelectedProvider] = useState<string | null>(null);
+  const [showProviderModal, setShowProviderModal] = useState(false);
+
+  // 添加 Provider 表单状态
+  const [showAddProviderModal, setShowAddProviderModal] = useState(false);
+  const [addForm, setAddForm] = useState({
+    api_key: "",
+    base_url: "",
+    provider_name: "",
+    completions_url: "",
+    models_list_fetch_url: "",
+  });
+  const [isTesting, setIsTesting] = useState(false);
+  const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
 
   // 监听进度事件
   useEffect(() => {
@@ -113,6 +146,18 @@ function App() {
     return () => {
       unlisten.then((fn) => fn());
     };
+  }, []);
+
+  // 加载 AI Providers 列表
+  useEffect(() => {
+    (async () => {
+      try {
+        const result = await invoke<string[]>("list_ai_providers");
+        setProviders(result);
+      } catch (e) {
+        console.error("获取 AI Providers 失败:", e);
+      }
+    })();
   }, []);
 
   async function greet() {
@@ -159,8 +204,83 @@ function App() {
     }
   };
 
+  // 打开添加 Provider 弹窗
+  const openAddProviderModal = () => {
+    setAddForm({
+      api_key: "",
+      base_url: "",
+      provider_name: "",
+      completions_url: "",
+      models_list_fetch_url: "",
+    });
+    setTestResult(null);
+    setShowAddProviderModal(true);
+  };
+
+  // 测试连接
+  const handleTestConnection = async () => {
+    if (!addForm.base_url || !addForm.api_key) {
+      setTestResult({ ok: false, message: "请填写 base_url 和 api_key" });
+      return;
+    }
+    setIsTesting(true);
+    setTestResult(null);
+    try {
+      const modelsPath = addForm.models_list_fetch_url.trim() || "/models";
+      const url = addForm.base_url.replace(/\/+$/, "") + "/" + modelsPath.replace(/^\/+/, "");
+      const response = await fetch(url, {
+        method: "GET",
+        headers: {
+          "Accept": "application/json",
+          "Authorization": `Bearer ${addForm.api_key}`,
+        },
+      });
+      if (response.ok) {
+        const data = await response.json();
+        const modelCount = data?.data?.length ?? 0;
+        setTestResult({ ok: true, message: `连接成功！获取到 ${modelCount} 个模型` });
+      } else {
+        const text = await response.text();
+        setTestResult({ ok: false, message: `请求失败 (${response.status}): ${text.slice(0, 200)}` });
+      }
+    } catch (e) {
+      setTestResult({ ok: false, message: `请求异常: ${e instanceof Error ? e.message : String(e)}` });
+    } finally {
+      setIsTesting(false);
+    }
+  };
+
+  // 确认保存 Provider
+  const handleSaveProvider = async () => {
+    if (!addForm.api_key || !addForm.base_url || !addForm.provider_name) {
+      setTestResult({ ok: false, message: "api_key、base_url、provider_name 为必填项" });
+      return;
+    }
+    setIsSaving(true);
+    setTestResult(null);
+    try {
+      const config: LLMConfigIn = {
+        api_key: addForm.api_key,
+        base_url: addForm.base_url,
+        provider_name: addForm.provider_name,
+        completions_url: addForm.completions_url || undefined,
+        models_list_fetch_url: addForm.models_list_fetch_url.trim() || "/models",
+      };
+      await invoke<string>("add_update_llm_provider", { conId: config });
+      // 刷新 providers 列表
+      const result = await invoke<string[]>("list_ai_providers");
+      setProviders(result);
+      setShowAddProviderModal(false);
+    } catch (e) {
+      setTestResult({ ok: false, message: `保存失败: ${e instanceof Error ? e.message : String(e)}` });
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
   return (
-    <AppShell
+    <>
+      <AppShell
       header={{ height: 56 }}
       navbar={{
         width: 280,
@@ -216,6 +336,25 @@ function App() {
       <AppShell.Navbar p="md">
         <ScrollArea flex={1}>
           <Stack gap="sm">
+            <Group align="end">
+              <Select
+                label="Providers"
+                placeholder="选择 AI Provider"
+                data={providers}
+                value={selectedProvider}
+                onChange={setSelectedProvider}
+                clearable
+                style={{ flex: 1 }}
+                onDropdownOpen={() => {
+                  if (providers.length === 0) {
+                    setShowProviderModal(true);
+                  }
+                }}
+              />
+              <Button size="sm" variant="light" onClick={openAddProviderModal}>
+                添加
+              </Button>
+            </Group>
             <Divider />
             <Button
               variant="light"
@@ -416,6 +555,81 @@ function App() {
         </Stack>
       </AppShell.Aside>
     </AppShell>
+
+    <Modal
+      opened={showProviderModal}
+      onClose={() => setShowProviderModal(false)}
+      title="提示"
+      centered
+    >
+      <Text>请先添加 AI Provider 配置</Text>
+    </Modal>
+
+    <Modal
+      opened={showAddProviderModal}
+      onClose={() => setShowAddProviderModal(false)}
+      title="添加 AI Provider"
+      centered
+      size="lg"
+    >
+      <Stack gap="sm">
+        <TextInput
+          label="Provider Name"
+          placeholder="例如: qianwen"
+          value={addForm.provider_name}
+          onChange={(e) => setAddForm({ ...addForm, provider_name: e.currentTarget.value })}
+          required
+        />
+        <TextInput
+          label="Base URL"
+          placeholder="例如: https://api.openai.com/v1"
+          value={addForm.base_url}
+          onChange={(e) => setAddForm({ ...addForm, base_url: e.currentTarget.value })}
+          required
+        />
+        <TextInput
+          label="API Key"
+          placeholder="sk-..."
+          value={addForm.api_key}
+          onChange={(e) => setAddForm({ ...addForm, api_key: e.currentTarget.value })}
+          required
+          type="password"
+        />
+        <TextInput
+          label="Completions URL"
+          placeholder="例如: chat/completions (选填)"
+          value={addForm.completions_url}
+          onChange={(e) => setAddForm({ ...addForm, completions_url: e.currentTarget.value })}
+        />
+        <TextInput
+          label="Models List Fetch URL"
+          placeholder="默认: /models"
+          value={addForm.models_list_fetch_url}
+          onChange={(e) => setAddForm({ ...addForm, models_list_fetch_url: e.currentTarget.value })}
+        />
+
+        {testResult && (
+          <Paper p="xs" withBorder radius="sm" bg={testResult.ok ? "green.0" : "red.0"}>
+            <Text size="sm" c={testResult.ok ? "green" : "red"}>
+              {testResult.message}
+            </Text>
+          </Paper>
+        )}
+
+        <Group justify="flex-end" mt="md">
+          <Button variant="default" onClick={handleTestConnection} loading={isTesting}>
+            测试
+          </Button>
+          <Button variant="subtle" onClick={() => setShowAddProviderModal(false)}>
+            取消
+          </Button>
+          <Button onClick={handleSaveProvider} loading={isSaving}>
+            确认
+          </Button>
+        </Group>
+      </Stack>
+    </Modal>
+    </>
   );
 }
 
