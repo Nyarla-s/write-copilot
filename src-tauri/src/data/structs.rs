@@ -128,7 +128,7 @@ pub struct ChatRequestDto {
     pub user_message: String,
     pub provider: String,
     pub model_name: String,
-    pub prompt_id: i64,
+    pub prompt_id: Option<i64>,
     pub write_hint: Vec<String>,
 }
 
