@@ -51,6 +51,9 @@ impl Database {
             content TEXT NOT NULL DEFAULT '',
             deleted_at INTEGER);
 
+            CREATE TABLE IF NOT EXISTS client_cfg (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL);
             ",
         )?;
 
@@ -382,5 +385,86 @@ impl Database {
             Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
             Err(e) => Err(e),
         }
+    }
+
+    // ================= client_cfg 表操作 =================
+
+    /// 插入或更新 client_cfg 配置项
+    /// 如果 key 已存在则更新 value，否则插入新记录
+    pub fn upsert_client_cfg(
+        &self,
+        key: &str,
+        value: &str,
+    ) -> std::result::Result<(), rusqlite::Error> {
+        let conn = self.writer.lock().expect("Failed to lock database writer");
+        conn.execute(
+            "INSERT OR REPLACE INTO client_cfg (key, value) VALUES (?1, ?2)",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    /// 插入 client_cfg 配置项（如果 key 已存在会报错）
+    pub fn insert_client_cfg(
+        &self,
+        key: &str,
+        value: &str,
+    ) -> std::result::Result<(), rusqlite::Error> {
+        let conn = self.writer.lock().expect("Failed to lock database writer");
+        conn.execute(
+            "INSERT INTO client_cfg (key, value) VALUES (?1, ?2)",
+            params![key, value],
+        )?;
+        Ok(())
+    }
+
+    /// 更新 client_cfg 配置项（如果 key 不存在则不执行任何操作）
+    pub fn update_client_cfg(
+        &self,
+        key: &str,
+        value: &str,
+    ) -> std::result::Result<usize, rusqlite::Error> {
+        let conn = self.writer.lock().expect("Failed to lock database writer");
+        let affected = conn.execute(
+            "UPDATE client_cfg SET value = ?1 WHERE key = ?2",
+            params![value, key],
+        )?;
+        Ok(affected)
+    }
+
+    /// 根据 key 查询 client_cfg 配置项
+    pub fn get_client_cfg(
+        &self,
+        key: &str,
+    ) -> std::result::Result<Option<String>, rusqlite::Error> {
+        let conn = self.reader.lock().expect("Failed to lock database reader");
+        let mut stmt = conn.prepare("SELECT value FROM client_cfg WHERE key = ?1")?;
+        let result = stmt.query_row(params![key], |row| row.get::<_, String>(0));
+        match result {
+            Ok(value) => Ok(Some(value)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// 删除 client_cfg 配置项
+    pub fn delete_client_cfg(&self, key: &str) -> std::result::Result<usize, rusqlite::Error> {
+        let conn = self.writer.lock().expect("Failed to lock database writer");
+        let affected = conn.execute("DELETE FROM client_cfg WHERE key = ?1", params![key])?;
+        Ok(affected)
+    }
+
+    /// 获取所有 client_cfg 配置项
+    pub fn get_all_client_cfg(
+        &self,
+    ) -> std::result::Result<Vec<(String, String)>, rusqlite::Error> {
+        let conn = self.reader.lock().expect("Failed to lock database reader");
+        let mut stmt = conn.prepare("SELECT key, value FROM client_cfg ORDER BY key ASC")?;
+        let cfgs = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(cfgs)
     }
 }

@@ -131,3 +131,18 @@ pub struct ChatRequestDto {
     pub prompt_id: i64,
     pub write_hint: Vec<String>,
 }
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LastUsed {
+    pub provider: String,
+    pub model_name: String,
+    pub prompt_id: i64,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Clientcfg {
+    key: String,
+    value: String,
+}

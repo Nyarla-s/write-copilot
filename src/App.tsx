@@ -81,6 +81,13 @@ interface Prompt {
   content: string;
 }
 
+// 最后使用的 LLM 配置
+interface LastUsed {
+  provider: string;
+  modelName: string;
+  promptId: number;
+}
+
 function App() {
   const [greetMsg, setGreetMsg] = useState("");
   const [name, setName] = useState("");
@@ -183,21 +190,63 @@ function App() {
     };
   }, []);
 
-  // 加载 AI Providers 列表
+  // 应用启动初始化
   useEffect(() => {
-    (async () => {
-      try {
-        const result = await invoke<string[]>("list_ai_providers");
-        setProviders(result);
-      } catch (e) {
-        console.error("获取 AI Providers 失败:", e);
-      }
-    })();
-  }, []);
+    const initializeApp = async () => {
+      // 延迟1秒后开始初始化
+      await new Promise((resolve) => setTimeout(resolve, 1000));
 
-  // 加载 Prompts 列表
-  useEffect(() => {
-    loadPrompts();
+      try {
+        // 1. 刷新 providers
+        const providersResult = await invoke<string[]>("list_ai_providers");
+        setProviders(providersResult);
+
+        if (providersResult.length === 0) {
+          return;
+        }
+
+        // 2. 获取上次使用的配置
+        let lastUsed: { provider: string; modelName: string; promptId: number } | null = null;
+        try {
+          lastUsed = await invoke<{ provider: string; modelName: string; promptId: number } | null>(
+            "get_last_used_llm_cfg"
+          );
+        } catch (e) {
+          console.error("获取最后使用的配置失败:", e);
+        }
+
+        // 3. 设置 provider 选中状态
+        // 注意：设置 selectedProvider 会触发另一个 useEffect 来加载 models
+        if (lastUsed && providersResult.includes(lastUsed.provider)) {
+          setSelectedProvider(lastUsed.provider);
+        } else {
+          setSelectedProvider(providersResult[0]);
+        }
+
+        // 4. 刷新 prompts 并设置选中状态
+        const promptsResult = await invoke<Prompt[]>("get_all_prompts");
+        setPrompts(promptsResult);
+
+        let selectedPromptValue: number | null = null;
+        if (lastUsed && promptsResult.some((p) => p.id === lastUsed.promptId)) {
+          selectedPromptValue = lastUsed.promptId;
+        } else if (promptsResult.length > 0) {
+          selectedPromptValue = promptsResult[0].id;
+        }
+        setSelectedPrompt(selectedPromptValue);
+
+        // 5. 如果有 lastUsed，延迟设置 model 选中状态
+        // 等待 useEffect 加载完 models 后再设置
+        if (lastUsed) {
+          await new Promise((resolve) => setTimeout(resolve, 500));
+          setSelectedModel(lastUsed.modelName);
+        }
+      } catch (e) {
+        console.error("应用初始化失败:", e);
+      }
+    };
+
+    initializeApp();
   }, []);
 
   // 加载 Prompts
@@ -346,6 +395,29 @@ function App() {
       setIsRefreshingPrompts(false);
     }
   };
+
+  // 监听 provider、model、prompt 变化，保存最后使用的配置
+  useEffect(() => {
+    // 只有当三个值都有效时才保存
+    if (!selectedProvider || !selectedModel || selectedPrompt === null) {
+      return;
+    }
+
+    const saveLastUsed = async () => {
+      try {
+        const lastUsed: LastUsed = {
+          provider: selectedProvider,
+          modelName: selectedModel,
+          promptId: selectedPrompt,
+        };
+        await invoke<boolean>("set_update_last_used_llm_cfg", { used: lastUsed });
+      } catch (e) {
+        console.error("保存最后使用的配置失败:", e);
+      }
+    };
+
+    saveLastUsed();
+  }, [selectedProvider, selectedModel, selectedPrompt]);
 
   // 当 provider 改变时加载对应的 models
   useEffect(() => {

@@ -13,6 +13,7 @@ use log::{error, info};
 use parking_lot::Mutex as ParkingLock;
 use std::collections::HashMap;
 use tauri::{Manager, State};
+use crate::data::ai_api::{get_last_used_llm_cfg, set_update_last_used_llm_cfg};
 
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 #[tauri::command]
@@ -120,7 +121,9 @@ pub fn run() {
             delete_a_prompt,
             get_all_prompts,
             cancel_current_chat,
-            add_update_llm_provider
+            add_update_llm_provider,
+            get_last_used_llm_cfg,
+            set_update_last_used_llm_cfg
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

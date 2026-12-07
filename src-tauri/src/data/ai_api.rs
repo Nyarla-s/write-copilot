@@ -1,12 +1,14 @@
 use crate::custom_err::apperror::ErrorResponse;
 use crate::data::ai_methods::{
     add_or_update_llm_cfg, add_prompt, cancel_request, chat_with_agent_competition, delete_llm_cfg,
-    delete_prompt, get_all_prompt_from_db, get_provider_config, list_model_by_provider,
-    list_providers,
+    delete_prompt, get_all_prompt_from_db, get_last_used_llm_from_db, get_provider_config,
+    list_model_by_provider, list_providers, save_or_update_last_used_llm_from_db,
 };
 
 use crate::data::data_methods::DataState;
-use crate::data::structs::{ChatRequestDto, ChatState, LLMConfig, LLMConfigIn, Prompt};
+use crate::data::structs::{
+    ChatRequestDto, ChatState, LLMConfig, LLMConfigIn, LastUsed, Prompt, PromptDBOut,
+};
 use tauri::State;
 
 #[tauri::command]
@@ -67,7 +69,7 @@ pub async fn delete_a_prompt(
 #[tauri::command]
 pub async fn get_all_prompts(
     data_state: State<'_, DataState>,
-) -> Result<Vec<Prompt>, ErrorResponse> {
+) -> Result<Vec<PromptDBOut>, ErrorResponse> {
     get_all_prompt_from_db(data_state.db.clone())
         .await
         .map_err(ErrorResponse::from)
@@ -86,6 +88,25 @@ pub async fn cancel_current_chat(
 #[tauri::command]
 pub async fn add_update_llm_provider(con_id: LLMConfigIn) -> Result<String, ErrorResponse> {
     add_or_update_llm_cfg(&con_id)
+        .await
+        .map_err(ErrorResponse::from)
+}
+
+#[tauri::command]
+pub async fn get_last_used_llm_cfg(
+    data_state: State<'_, DataState>,
+) -> Result<Option<LastUsed>, ErrorResponse> {
+    get_last_used_llm_from_db(data_state.db.clone())
+        .await
+        .map_err(ErrorResponse::from)
+}
+
+#[tauri::command]
+pub async fn set_update_last_used_llm_cfg(
+    used: LastUsed,
+    data_state: State<'_, DataState>,
+) -> Result<bool, ErrorResponse> {
+    save_or_update_last_used_llm_from_db(used, data_state.db.clone())
         .await
         .map_err(ErrorResponse::from)
 }

@@ -1,6 +1,6 @@
 use crate::custom_err::apperror::AppError;
 use crate::data::initializer::{API_KEYS, MODEL_LISTS, get_models_or_empty, initialize_llm_cfg};
-use log::{debug, info};
+use log::{debug, error, info};
 use parking_lot::RwLock;
 use rig::AgentBuilder;
 use rig_core::providers::openai::OpenAIConfig;
@@ -10,7 +10,9 @@ use std::fs;
 use std::sync::Arc;
 
 use crate::data::db_sqlite::Database;
-use crate::data::structs::{ChatRequestDto, ChatState, LLMConfig, LLMConfigIn, Prompt};
+use crate::data::structs::{
+    ChatRequestDto, ChatState, LLMConfig, LLMConfigIn, LastUsed, Prompt, PromptDBOut,
+};
 use tauri::State;
 use time::OffsetDateTime;
 use tokio_util::sync::CancellationToken;
@@ -157,18 +159,9 @@ pub async fn delete_prompt(prompt_pay_load: &Prompt, db: Arc<Database>) -> Resul
     }
 }
 
-pub async fn get_all_prompt_from_db(db: Arc<Database>) -> Result<Vec<Prompt>, AppError> {
+pub async fn get_all_prompt_from_db(db: Arc<Database>) -> Result<Vec<PromptDBOut>, AppError> {
     let raw_list = db.get_all_prompts()?;
-    let res: Vec<Prompt> = raw_list
-        .iter()
-        .map(|item| Prompt {
-            id: Option::from(item.id),
-            name: item.name.clone(),
-            summary: item.summary.clone(),
-            content: item.content.clone(),
-        })
-        .collect();
-    Ok(res)
+    Ok(raw_list)
 }
 
 pub async fn add_or_update_llm_cfg(cfg: &LLMConfigIn) -> Result<String, AppError> {
@@ -402,4 +395,35 @@ pub async fn reload_all_config() -> Result<(), AppError> {
     }
 
     Ok(())
+}
+
+pub async fn get_last_used_llm_from_db(db: Arc<Database>) -> Result<Option<LastUsed>, AppError> {
+    debug!("get_last_used_llm_from_db");
+    let used_str = db.get_client_cfg("last_used_llm")?;
+    match used_str {
+        Some(s) => {
+            let last_used = serde_json::from_str::<LastUsed>(&s).map_err(|e| AppError::from(e))?;
+            debug!("get_last_used_llm_from_db res {:?}", last_used);
+            Ok(Some(last_used))
+        }
+        None => Ok(None),
+    }
+}
+
+pub async fn save_or_update_last_used_llm_from_db(
+    last: LastUsed,
+    db: Arc<Database>,
+) -> Result<bool, AppError> {
+    debug!("save_or_update_last_used_llm_from_db {:?}", last);
+    let used_str = db.get_client_cfg("last_used_llm")?;
+    match used_str {
+        Some(s) => {
+            let _ = db.update_client_cfg("last_used_llm", &to_json(&last)?)?;
+            Ok(true)
+        }
+        None => {
+            db.insert_client_cfg("last_used_llm", &to_json(&last)?)?;
+            Ok(true)
+        }
+    }
 }
