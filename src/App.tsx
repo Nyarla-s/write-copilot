@@ -890,7 +890,7 @@ function App() {
               loading={isProcessing}
               disabled={isProcessing}
             >
-              {isProcessing ? "处理中..." : "选取目录"}
+              {isProcessing ? "处理中..." : "导入新资料"}
             </Button>
             {selectedDir && (
               <Paper p="xs" withBorder radius="sm">
