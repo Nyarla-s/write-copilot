@@ -23,6 +23,7 @@ import {
   Progress,
   Select,
   Modal,
+  Checkbox,
 } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 import QuillEditor, { QuillEditorRef } from "./components/QuillEditor";
@@ -99,6 +100,7 @@ function App() {
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [selectedChunk, setSelectedChunk] = useState<SearchResult | null>(null);
+  const [useRerank, setUseRerank] = useState(false);
 
   // 进度相关状态
   const [progress, setProgress] = useState<ProgressEvent | null>(null);
@@ -497,6 +499,7 @@ function App() {
     try {
       const results = await invoke<SearchResult[]>("search_in", {
         keyWord: searchKeyword,
+        useRerank: useRerank,
       });
       setSearchResults(results);
     } catch (e) {
@@ -1056,6 +1059,12 @@ function App() {
                 搜索
               </Button>
             </Group>
+            <Checkbox
+              label="启用精排 (Rerank)"
+              checked={useRerank}
+              onChange={(event) => setUseRerank(event.currentTarget.checked)}
+              mt="xs"
+            />
           </form>
 
           <Divider my="xs" />

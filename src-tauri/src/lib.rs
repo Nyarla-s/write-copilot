@@ -68,6 +68,7 @@ async fn set_work_dir<R: tauri::Runtime>(
 #[tauri::command]
 async fn search_in(
     key_word: String,
+    use_rerank: bool,
     data_state: State<'_, DataState>,
 ) -> Result<Vec<(ChunkMetadata, f32)>, String> {
     info!("Searching in: {}", key_word);
@@ -79,7 +80,9 @@ async fn search_in(
     let rerank = data_state.rerank_engine.clone();
     // 🌟 Query 向量化是重计算，必须用 spawn_blocking 包裹，避免卡住 async runtime
     let res = tauri::async_runtime::spawn_blocking(move || {
-        search_in_txt(&key_word, db, tan_engine, embedding, r_usearch, rerank,true)
+        search_in_txt(
+            &key_word, db, tan_engine, embedding, r_usearch, rerank, use_rerank,
+        )
     })
     .await
     .map_err(|e| format!("任务崩溃: {}", e))?
