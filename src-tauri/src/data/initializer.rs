@@ -106,7 +106,12 @@ pub fn load_api_key_from_env() -> Result<HashMap<String, LLMConfig>, AppError> {
     };
 
     let content = fs::read_to_string(&cfg_path)?;
-    let app_config: LLMCfgs = toml::from_str(&content)
+
+    if content.trim().is_empty() {
+        return Ok(HashMap::new());
+    }
+
+    let app_config: LLMCfgs = toml::from_str(&content.trim())
         .map_err(|e| AppError::Unknown(format!("读取toml 配置失败{} ", e)))?;
     let res: HashMap<String, LLMConfig> = app_config
         .cfgs
