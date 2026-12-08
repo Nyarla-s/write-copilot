@@ -19,6 +19,26 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+
+      # 3. 激活 MSVC 环境（让 cl.exe 进入 PATH，nvcc 需要它）
+      - name: Setup MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+
+      # 4. 安装 CUDA Toolkit（关键步骤）
+      - name: Install CUDA Toolkit
+        uses: Jimver/cuda-toolkit@v0.2
+        with:
+          cuda: '12.8'        # 12.8 支持 RTX 5070 / compute_120a
+          method: 'network'
+
+      # 5. 验证环境（可选，便于排查）
+      - name: Verify toolchain
+        shell: pwsh
+        run: |
+          nvcc --version
+          where.exe cl
+          echo "CUDA_PATH=$env:CUDA_PATH"
+
       - name: Enable corepack
         run: corepack enable
 
