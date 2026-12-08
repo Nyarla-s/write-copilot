@@ -27,11 +27,10 @@ async fn set_work_dir<R: tauri::Runtime>(
     path: String,
     target_size: Option<usize>,
     over_lap: Option<usize>,
+    embed_batch_size: Option<usize>,
     data_state: State<'_, DataState>,
     app: tauri::AppHandle<R>,
-) -> Result<String, String> {
-    let res = format!("Hello, {}! You've been greeted from Rust!", path);
-    info!("{}", res);
+) -> Result<(), String> {
 
     let db = data_state.db.clone();
     let tan_engine = data_state.tantivy_engine.clone();
@@ -59,12 +58,12 @@ async fn set_work_dir<R: tauri::Runtime>(
     // 🌟 第二阶段：异步执行向量化和 Usearch 索引
     // 使用 spawn 启动后台任务，不阻塞前端响应
     tauri::async_runtime::spawn(async move {
-        if let Err(e) = embed_and_index_chunks(db, embedding, w_usearch, r_usearch, &app).await {
+        if let Err(e) = embed_and_index_chunks(db, embedding, w_usearch, r_usearch, embed_batch_size,&app).await {
             error!("异步向量化任务失败: {}", e);
         }
     });
 
-    Ok(res)
+    Ok(())
 }
 
 #[tauri::command]

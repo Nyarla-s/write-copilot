@@ -95,10 +95,9 @@ pub async fn embed_and_index_chunks<R: Runtime>(
     embedding_engine: Arc<LocalCandleEngine>,
     w_usearch_engine: Arc<UsearchEngine>,
     r_usearch_engine: Arc<UsearchEngine>,
+    embed_batch_size: Option<usize>,
     app: &tauri::AppHandle<R>,
 ) -> Result<(), String> {
-    const BATCH_SIZE: usize = 32;
-
     // 获取未向量化的 chunk 总数（作为进度条的总数）
     let total_unembedded = db.get_unembedded_count().map_err(|e| {
         let message = format!("获取未向量化数量失败: {}", e);
@@ -113,7 +112,8 @@ pub async fn embed_and_index_chunks<R: Runtime>(
 
     info!(
         "开始批量向量化，共 {} 个 chunks，每批 {} 个...",
-        total_unembedded, BATCH_SIZE
+        total_unembedded,
+        embed_batch_size.unwrap_or(32)
     );
     let started_embed = std::time::Instant::now();
     let mut processed_count = 0;
@@ -133,11 +133,13 @@ pub async fn embed_and_index_chunks<R: Runtime>(
     loop {
         debug!("start chunk embed");
         // 从数据库获取一批未向量化的 chunks
-        let chunks = db.get_unembedded_chunks(BATCH_SIZE).map_err(|e| {
-            let message = format!("获取未向量化 chunks 失败: {}", e);
-            error!("{}", message);
-            message
-        })?;
+        let chunks = db
+            .get_unembedded_chunks(embed_batch_size.unwrap_or(32))
+            .map_err(|e| {
+                let message = format!("获取未向量化 chunks 失败: {}", e);
+                error!("{}", message);
+                message
+            })?;
 
         if chunks.is_empty() {
             info!("所有 chunks 已处理完成");
@@ -295,7 +297,7 @@ pub fn save_file<R: Runtime>(
     target_size: Option<usize>,
     over_lap: Option<usize>,
     app: &tauri::AppHandle<R>,
-) -> Result<Vec<ChunkMetadata>, String> {
+) -> Result<(), String> {
     let all_txt_file = get_all_txt_file(root);
     let total_files = all_txt_file.len();
     info!(" 发现 {} 个 TXT 文件，开始全链路处理...", total_files);
@@ -313,7 +315,6 @@ pub fn save_file<R: Runtime>(
 
     let mut indexed_chunks = 0usize;
     let mut failed_files = 0usize;
-    let mut all_chunks: Vec<ChunkMetadata> = Vec::new();
 
     for (index, path) in all_txt_file.iter().enumerate() {
         // 发送当前文件处理进度
@@ -359,8 +360,6 @@ pub fn save_file<R: Runtime>(
             continue;
         }
 
-        // 收集所有成功的 chunks，稍后统一向量化
-        all_chunks.extend(chunks.clone());
         indexed_chunks += chunks.len();
 
         // 🌟 详细的单文件性能日志
@@ -413,7 +412,7 @@ pub fn save_file<R: Runtime>(
         "数据库入库完成！共成功处理 {} 个 chunks，等待向量化...",
         indexed_chunks
     );
-    Ok(all_chunks)
+    Ok(())
 }
 
 /// 将文本内容写入指定文件路径
