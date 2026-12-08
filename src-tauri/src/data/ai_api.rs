@@ -29,8 +29,11 @@ pub async fn delete_ai_provider(provider_name: String) -> Result<String, ErrorRe
 }
 
 #[tauri::command]
-pub async fn list_llm_by_provider(provider: String) -> Result<Vec<String>, ErrorResponse> {
-    list_model_by_provider(provider.as_str())
+pub async fn list_llm_by_provider(
+    provider: String,
+    force_update: bool,
+) -> Result<Vec<String>, ErrorResponse> {
+    list_model_by_provider(provider.as_str(), force_update)
         .await
         .map_err(ErrorResponse::from)
 }

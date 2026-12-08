@@ -1,5 +1,8 @@
 use crate::custom_err::apperror::AppError;
-use crate::data::initializer::{API_KEYS, MODEL_LISTS, get_models_or_empty, initialize_llm_cfg};
+use crate::data::initializer::{
+    API_KEYS, MODEL_LISTS, fetch_models, get_models_or_empty, initialize_llm_cfg,
+    load_api_key_from_env,
+};
 use log::{debug, error, info};
 use parking_lot::RwLock;
 use rig::AgentBuilder;
@@ -32,8 +35,10 @@ pub fn get_provider_config(provider_name: &str) -> Result<LLMConfig, AppError> {
         .ok_or_else(|| AppError::NotFound(format!("provider '{}' not found", provider_name)))
 }
 
-pub async fn list_model_by_provider(provider: &str) -> Result<Vec<String>, AppError> {
-    reload_all_config().await?;
+pub async fn list_model_by_provider(provider: &str, force: bool) -> Result<Vec<String>, AppError> {
+    if force {
+        reload_all_config().await?;
+    }
     Ok(get_models_or_empty(provider.to_lowercase().as_str()))
 }
 
@@ -50,15 +55,14 @@ pub async fn cancel_request(
     }
 }
 
-const DEFAULT_PROMPT: &str = r#"你接受到的信息有两部分组成,一部分是 user_message 这是用户的输入,
-        一部分是 write_hint 这是仿写的对象. 根据仿写的对象对用户的输入进行扩写,大约扩写80字"#;
+const DEFAULT_PROMPT: &str = r#"你是一个写作大师"#;
 
 pub async fn chat_with_agent_competition(
     state: State<'_, ChatState>,
     chat_payload: ChatRequestDto,
     db: Arc<Database>,
 ) -> Result<String, AppError> {
-    info!("chat_payload {:?}", chat_payload.write_hint);
+    info!("chat_payload {:?}", chat_payload);
     let cancel_token = CancellationToken::new();
     {
         let mut cancel_token_map = state.cancel_token.lock();
@@ -81,19 +85,22 @@ pub async fn chat_with_agent_competition(
 
     let prompt_fromdb = db.get_prompt_by_id(chat_payload.prompt_id.unwrap_or(-1i64))?;
 
-    let prompt = if let Some(prompt_fromdb) = prompt_fromdb {
-        &format!("{}, {}", prompt_fromdb.content, DEFAULT_PROMPT)
+    let user_input = format!(
+        "用户输入 {} ,参考片段 {} 若参考片段为空则不考虑参考",
+        chat_payload.user_message,
+        to_json(&chat_payload.write_hint).unwrap_or(" ".to_string())
+    );
+
+    let prompt = if let Some(prompt_db) = prompt_fromdb {
+        prompt_db.content
     } else {
-        DEFAULT_PROMPT
+        DEFAULT_PROMPT.to_string()
     };
 
-    let mut user_msg: HashMap<&str, Vec<String>> = HashMap::new();
-    user_msg.insert("user_message", vec![chat_payload.user_message]);
-    user_msg.insert("write_hint", chat_payload.write_hint);
     let agent = AgentBuilder::new(model).preamble(&*prompt).build();
     debug!("start ask ai ");
     let result = tokio::select! {
-        res = agent.prompt(to_json(&user_msg)?) => {
+        res = agent.prompt(user_input) => {
             res.map_err(|e| AppError::ThirdPartyAiError(format!("prompt err: {}", e)))
         }
         _ = cancel_token.cancelled() => {
@@ -377,13 +384,13 @@ pub async fn delete_llm_cfg(provider_name: &str) -> Result<String, AppError> {
 }
 
 pub async fn reload_all_config() -> Result<(), AppError> {
-    let new_keys = crate::data::initializer::load_api_key_from_env()?;
+    let new_keys = load_api_key_from_env()?;
     {
         let mut guard = API_KEYS.write();
         *guard = new_keys;
     }
 
-    let new_models = crate::data::initializer::fetch_models().await?;
+    let new_models = fetch_models().await?;
 
     if let Some(models_lock) = MODEL_LISTS.get() {
         let mut guard = models_lock.write();

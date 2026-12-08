@@ -1,4 +1,5 @@
 use crate::custom_err::apperror::AppError;
+use crate::data::structs::LLMConfig;
 use log::warn;
 use parking_lot::RwLock;
 use reqwest::Client;
@@ -7,7 +8,6 @@ use std::collections::HashMap;
 use std::fs;
 use std::sync::LazyLock;
 use tokio::sync::OnceCell;
-use crate::data::structs::LLMConfig;
 
 pub static API_KEYS: LazyLock<RwLock<HashMap<String, LLMConfig>>> = LazyLock::new(|| {
     RwLock::new(load_api_key_from_env().expect("Failed to load API keys from env"))
@@ -24,7 +24,8 @@ pub fn get_models_or_empty(key: &str) -> Vec<String> {
     }
 }
 
-pub async fn fetch_models() -> Result<HashMap<String, Vec<String>>, AppError> {
+pub async fn fetch_models(
+) -> Result<HashMap<String, Vec<String>>, AppError> {
     let mut res = HashMap::new();
 
     let configs: Vec<LLMConfig> = {

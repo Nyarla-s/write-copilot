@@ -63,9 +63,9 @@ export default function LLMConfigModal(props: LLMConfigModalProps) {
     try { const result = await invoke<string[]>("list_ai_providers"); setProviders(result); } catch (e) { console.error("刷新 Providers 失败:", e); } finally { setIsRefreshingProviders(false); }
   };
 
-  const handleRefreshModels = async () => {
+  const handleForceRefreshModels = async () => {
     if (!selectedProvider || isRefreshingModels) return; setIsRefreshingModels(true);
-    try { const result = await invoke<string[]>("list_llm_by_provider", { provider: selectedProvider }); setModels(result); if (result.length > 0) setSelectedModel(result[0]); else setSelectedModel(null); } catch (e) { console.error("刷新 Models 失败:", e); } finally { setIsRefreshingModels(false); }
+    try { const result = await invoke<string[]>("list_llm_by_provider", { provider: selectedProvider, forceUpdate: true }); setModels(result); if (result.length > 0) setSelectedModel(result[0]); else setSelectedModel(null); } catch (e) { console.error("从上游获取 Models 失败:", e); } finally { setIsRefreshingModels(false); }
   };
 
   const handleConfirmDeleteProvider = async () => {
@@ -112,7 +112,9 @@ export default function LLMConfigModal(props: LLMConfigModalProps) {
           <Stack gap={2}>
             <Group justify="space-between" align="center">
               <Text size="sm" fw={500}>Models</Text>
-              <Tooltip label="刷新 Models"><ActionIcon variant="subtle" size="sm" onClick={handleRefreshModels} disabled={!selectedProvider || isRefreshingModels} loading={isRefreshingModels}>↻</ActionIcon></Tooltip>
+              <Group gap={4}>
+                <Tooltip label="从上游获取"><ActionIcon variant="subtle" size="sm" onClick={handleForceRefreshModels} disabled={!selectedProvider || isRefreshingModels} loading={isRefreshingModels}>↻</ActionIcon></Tooltip>
+              </Group>
             </Group>
             <Select placeholder="选择 Model" data={models} value={selectedModel} onChange={setSelectedModel} searchable disabled={!selectedProvider || models.length === 0} />
           </Stack>

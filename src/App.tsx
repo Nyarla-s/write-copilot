@@ -20,9 +20,6 @@ function App() {
   const [searchKeyword, setSearchKeyword] = useState("");
   const [searchResults, setSearchResults] = useState<SearchResult[]>([]);
   const [isSearching, setIsSearching] = useState(false);
-  const [useRerank, setUseRerank] = useState(false);
-  const [chatResponse, setChatResponse] = useState<string>("");
-  const [isGenerating, setIsGenerating] = useState(false);
   const [progress, setProgress] = useState<ProgressEvent | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
   const [embedProgress, setEmbedProgress] = useState<EmbedProgressEvent | null>(null);
@@ -43,6 +40,10 @@ function App() {
   const [selectedPolishPrompt, setSelectedPolishPrompt] = useState<number | null>(null);
   const [showImportModal, setShowImportModal] = useState(false);
   const [showLLMConfigModal, setShowLLMConfigModal] = useState(false);
+  const [writeHint, setWriteHint] = useState<string[]>([]);
+  const [chatResponse, setChatResponse] = useState<string>("");
+  const [isWriting, setIsWriting] = useState(false);
+  const [isPolishing, setIsPolishing] = useState(false);
 
   // 监听进度事件
   useEffect(() => {
@@ -107,7 +108,7 @@ function App() {
     if (!selectedProvider) { setModels([]); setSelectedModel(null); return; }
     setModels([]); setSelectedModel(null);
     (async () => {
-      try { const result = await invoke<string[]>("list_llm_by_provider", { provider: selectedProvider }); setModels(result); if (result.length > 0) setSelectedModel(result[0]); }
+      try { const result = await invoke<string[]>("list_llm_by_provider", { provider: selectedProvider, forceUpdate: false }); setModels(result); if (result.length > 0) setSelectedModel(result[0]); }
       catch (e) { console.error("获取 Models 失败:", e); setModels([]); }
     })();
   }, [selectedProvider]);
@@ -117,7 +118,7 @@ function App() {
     if (!selectedPolishProvider) { setPolishModels([]); setSelectedPolishModel(null); return; }
     setPolishModels([]); setSelectedPolishModel(null);
     (async () => {
-      try { const result = await invoke<string[]>("list_llm_by_provider", { provider: selectedPolishProvider }); setPolishModels(result); if (result.length > 0) setSelectedPolishModel(result[0]); }
+      try { const result = await invoke<string[]>("list_llm_by_provider", { provider: selectedPolishProvider, forceUpdate: false }); setPolishModels(result); if (result.length > 0) setSelectedPolishModel(result[0]); }
       catch (e) { console.error("获取润色 Models 失败:", e); setPolishModels([]); }
     })();
   }, [selectedPolishProvider]);
@@ -156,35 +157,169 @@ function App() {
   const handleSearch = async () => {
     if (!searchKeyword.trim()) return;
     setIsSearching(true);
-    try { const results = await invoke<SearchResult[]>("search_in", { keyWord: searchKeyword, useRerank }); setSearchResults(results); }
+    try {
+      const results = await invoke<SearchResult[]>("search_in", {keyWord: searchKeyword, useRerank: true});
+      setSearchResults(results); }
     catch (e) { console.error("搜索失败:", e); setSearchResults([]); }
     finally { setIsSearching(false); }
   };
 
-  // 生成内容
-  const handleGenerate = async () => {
+  // 按选中片段搜索
+  const handleSearchBySelection = async () => {
     if (!editorRef.current) return;
-    const currentProvider = selectedProvider; const currentModel = selectedModel; const currentPrompt = selectedPrompt;
-    if (!currentProvider || !currentModel || !currentPrompt) { alert("请先选择 Provider、Model 和 Prompt"); return; }
-    setIsGenerating(true); setChatResponse("");
+    const selection = editorRef.current.getSelection();
+    if (!selection || selection.length === 0) {
+      alert("请先选中要搜索的文本");
+      return;
+    }
+    const selectedText = editorRef.current.getText(selection.index, selection.length);
+    if (!selectedText.trim()) {
+      alert("选中的文本为空");
+      return;
+    }
+    setIsSearching(true);
+    setSearchKeyword(selectedText);
     try {
-      const selection = editorRef.current.getSelection();
-      if (!selection) { alert("请将光标放在文本中"); return; }
-      const cursorIndex = selection.index;
-      if (cursorIndex === 0) { alert("请在文本中输入内容后再点击生成"); return; }
-      const fullText = editorRef.current.getText(0, cursorIndex);
-      if (fullText.length < 10) { alert("请输入至少10个字符"); return; }
-      const kw = fullText.slice(-120);
-      const results = await invoke<SearchResult[]>("search_in", { keyWord: kw, useRerank });
+      const results = await invoke<SearchResult[]>("search_in", { keyWord: selectedText, useRerank: true });
       setSearchResults(results);
-      if (results.length === 0) { setChatResponse("未找到相关内容"); return; }
-      const conversionId = crypto.randomUUID();
-      const writeHint = results.slice(0, 3).map(([chunk]) => chunk.content);
-      const chatPayload = { conversionId, userMessage: kw, provider: currentProvider, modelName: currentModel, promptId: currentPrompt, writeHint };
+    } catch (e) {
+      console.error("按选中片段搜索失败:", e);
+      setSearchResults([]);
+    } finally {
+      setIsSearching(false);
+    }
+  };
+
+  // 处理 API 错误
+  const handleApiError = (error: unknown, action: string) => {
+    console.error(`${action}失败:`, error);
+    
+    let errorMessage = "";
+    let errorCode: number | null = null;
+    
+    // 直接检查错误对象是否有 code 和 message 属性
+    if (typeof error === "object" && error !== null) {
+      const errorObj = error as any;
+      
+      // 直接提取 code 和 message
+      if (errorObj.code !== undefined) {
+        errorCode = errorObj.code;
+      }
+      if (errorObj.message) {
+        errorMessage = errorObj.message;
+      } else {
+        errorMessage = JSON.stringify(error);
+      }
+    } else if (error instanceof Error) {
+      // Error 实例的情况
+      errorMessage = error.message;
+      
+      // 尝试从 message 中解析 JSON
+      try {
+        const errorObj = JSON.parse(errorMessage);
+        if (errorObj.code !== undefined) {
+          errorCode = errorObj.code;
+          errorMessage = errorObj.message || errorMessage;
+        }
+      } catch {
+        // 如果不是 JSON，尝试提取错误码
+        const codeMatch = errorMessage.match(/code[:\s]+(\d+)/i);
+        if (codeMatch) {
+          errorCode = parseInt(codeMatch[1]);
+        }
+      }
+    } else {
+      errorMessage = String(error);
+    }
+    
+    console.log(`解析后的错误码: ${errorCode}, 错误信息: ${errorMessage}`);
+    
+    // 根据错误码处理
+    if (errorCode === 3003) {
+      alert("当前模型不可用，请更换");
+    } else {
+      setChatResponse(`错误: ${errorMessage}`);
+    }
+  };
+
+  // 根据参考片段续写
+  const handleWriteHint = async () => {
+    if (!editorRef.current) return;
+    const selection = editorRef.current.getSelection();
+    if (!selection || selection.length === 0) {
+      alert("请先选中要续写的文本");
+      return;
+    }
+    const userMessage = editorRef.current.getText(selection.index, selection.length);
+    if (!userMessage.trim()) {
+      alert("选中的文本为空");
+      return;
+    }
+    if (!selectedProvider || !selectedModel) {
+      alert("请先选择 Provider 和 Model");
+      return;
+    }
+
+    const conversionId = crypto.randomUUID();
+    const chatPayload = {
+      conversionId,
+      userMessage,
+      provider: selectedProvider,
+      modelName: selectedModel,
+      promptId: selectedPrompt,
+      writeHint: writeHint.length > 0 ? writeHint : [],
+    };
+
+    setIsWriting(true);
+    try {
       const response = await invoke<string>("chat_with_agent_comp", { chatPayload });
-      setChatResponse(response.split('\n').map(line => line.trim()).filter(line => line.length > 0).join('\n'));
-    } catch (e) { console.error("生成失败:", e); setChatResponse(`错误: ${e}`); }
-    finally { setIsGenerating(false); }
+      console.log("续写结果:", response);
+      setChatResponse(response);
+    } catch (e) {
+      handleApiError(e, "续写");
+    } finally {
+      setIsWriting(false);
+    }
+  };
+
+  // 润色所选文本
+  const handlePolishSelection = async () => {
+    if (!editorRef.current) return;
+    const selection = editorRef.current.getSelection();
+    if (!selection || selection.length === 0) {
+      alert("请先选中要润色的文本");
+      return;
+    }
+    const userMessage = editorRef.current.getText(selection.index, selection.length);
+    if (!userMessage.trim()) {
+      alert("选中的文本为空");
+      return;
+    }
+    if (!selectedPolishProvider || !selectedPolishModel) {
+      alert("请先选择润色 Provider 和 Model");
+      return;
+    }
+
+    const conversionId = crypto.randomUUID();
+    const chatPayload = {
+      conversionId,
+      userMessage,
+      provider: selectedPolishProvider,
+      modelName: selectedPolishModel,
+      promptId: selectedPolishPrompt,
+      writeHint: [],
+    };
+
+    setIsPolishing(true);
+    try {
+      const response = await invoke<string>("chat_with_agent_comp", { chatPayload });
+      console.log("润色结果:", response);
+      setChatResponse(response);
+    } catch (e) {
+      handleApiError(e, "润色");
+    } finally {
+      setIsPolishing(false);
+    }
   };
 
   // 导入确认
@@ -239,11 +374,14 @@ function App() {
         <AppShell.Main>
           <MainContent
             editorRef={editorRef}
-            chatResponse={chatResponse}
             isContentSaving={isContentSaving}
-            isGenerating={isGenerating}
             onSaveContent={handleSaveContent}
-            onGenerate={handleGenerate}
+            onSearchBySelection={handleSearchBySelection}
+            onWriteHint={handleWriteHint}
+            onPolishSelection={handlePolishSelection}
+            chatResponse={chatResponse}
+            isWriting={isWriting}
+            isPolishing={isPolishing}
           />
         </AppShell.Main>
 
@@ -251,8 +389,8 @@ function App() {
           <SearchPanel
             searchKeyword={searchKeyword} setSearchKeyword={setSearchKeyword}
             searchResults={searchResults} isSearching={isSearching}
-            useRerank={useRerank} setUseRerank={setUseRerank}
             onSearch={handleSearch}
+            onSelectedResultsChange={setWriteHint}
           />
         </AppShell.Aside>
       </AppShell>

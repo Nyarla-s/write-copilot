@@ -6,12 +6,12 @@ import {
   TextInput,
   Button,
   Group,
-  Checkbox,
   Text,
   Loader,
   ScrollArea,
   Card,
   Modal,
+  Checkbox,
 } from "@mantine/core";
 import type { SearchResult } from "../types";
 
@@ -20,9 +20,8 @@ interface SearchPanelProps {
   setSearchKeyword: (v: string) => void;
   searchResults: SearchResult[];
   isSearching: boolean;
-  useRerank: boolean;
-  setUseRerank: (v: boolean) => void;
   onSearch: () => void;
+  onSelectedResultsChange: (writeHint: string[]) => void;
 }
 
 export default function SearchPanel({
@@ -30,11 +29,11 @@ export default function SearchPanel({
   setSearchKeyword,
   searchResults,
   isSearching,
-  useRerank,
-  setUseRerank,
   onSearch,
+  onSelectedResultsChange,
 }: SearchPanelProps) {
   const [selectedChunk, setSelectedChunk] = useState<SearchResult | null>(null);
+  const [selectedResultIds, setSelectedResultIds] = useState<Set<number>>(new Set());
 
   return (
     <>
@@ -58,12 +57,6 @@ export default function SearchPanel({
               搜索
             </Button>
           </Group>
-          <Checkbox
-            label="启用精排 (Rerank)"
-            checked={useRerank}
-            onChange={(event) => setUseRerank(event.currentTarget.checked)}
-            mt="xs"
-          />
         </form>
         <Divider my="xs" />
         <Text size="xs" c="dimmed">
@@ -87,17 +80,41 @@ export default function SearchPanel({
                 onClick={() => setSelectedChunk([chunk, score])}
               >
                 <Stack gap={4}>
-                  <Group justify="space-between">
-                    <Text size="xs" c="dimmed" lineClamp={1}>
-                      {chunk.file_name}
-                    </Text>
-                    <Text size="xs" c="blue">
-                      {score.toFixed(2)}
-                    </Text>
+                  <Group justify="space-between" align="flex-start">
+                    <Checkbox
+                      checked={selectedResultIds.has(chunk.chunk_id)}
+                      onChange={(event) => {
+                        event.stopPropagation();
+                        const newSet = new Set(selectedResultIds);
+                        if (event.currentTarget.checked) {
+                          newSet.add(chunk.chunk_id);
+                        } else {
+                          newSet.delete(chunk.chunk_id);
+                        }
+                        setSelectedResultIds(newSet);
+                        
+                        // 通知父组件选中的结果变化
+                        const writeHint = searchResults
+                          .filter(([c]) => newSet.has(c.chunk_id))
+                          .map(([c]) => c.content);
+                        onSelectedResultsChange(writeHint);
+                      }}
+                      onClick={(e) => e.stopPropagation()}
+                    />
+                    <Stack gap={0} style={{ flex: 1 }}>
+                      <Group justify="space-between">
+                        <Text size="xs" c="dimmed" lineClamp={1}>
+                          {chunk.file_name}
+                        </Text>
+                        <Text size="xs" c="blue">
+                          {score.toFixed(2)}
+                        </Text>
+                      </Group>
+                      <Text size="sm" lineClamp={4}>
+                        {chunk.content}
+                      </Text>
+                    </Stack>
                   </Group>
-                  <Text size="sm" lineClamp={4}>
-                    {chunk.content}
-                  </Text>
                 </Stack>
               </Card>
             ))}
