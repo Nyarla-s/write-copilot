@@ -25,6 +25,8 @@ fn greet(name: &str) -> String {
 #[tauri::command]
 async fn set_work_dir<R: tauri::Runtime>(
     path: String,
+    target_size: Option<usize>,
+    over_lap: Option<usize>,
     data_state: State<'_, DataState>,
     app: tauri::AppHandle<R>,
 ) -> Result<String, String> {
@@ -43,7 +45,7 @@ async fn set_work_dir<R: tauri::Runtime>(
         let db = db.clone();
         let tan_engine = tan_engine.clone();
         let app = app.clone();
-        move || save_file(&path, db, tan_engine, &app)
+        move || save_file(&path, db, tan_engine, target_size, over_lap, &app)
     })
     .await
     .map_err(|e| format!("数据库保存任务崩溃: {}", e))?

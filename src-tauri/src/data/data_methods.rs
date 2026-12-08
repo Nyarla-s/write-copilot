@@ -292,6 +292,8 @@ pub fn save_file<R: Runtime>(
     root: &str,
     db: Arc<Database>,
     tan_engine: Arc<TantivyEngine>,
+    target_size: Option<usize>,
+    over_lap: Option<usize>,
     app: &tauri::AppHandle<R>,
 ) -> Result<Vec<ChunkMetadata>, String> {
     let all_txt_file = get_all_txt_file(root);
@@ -323,7 +325,11 @@ pub fn save_file<R: Runtime>(
         }));
 
         // 1. 文本切片
-        let chunks = match split_file_into_chunks(path, 600, 50) {
+        let chunks = match split_file_into_chunks(
+            path,
+            target_size.unwrap_or(600),
+            over_lap.unwrap_or(50),
+        ) {
             Ok(chunks) => chunks,
             Err(e) => {
                 failed_files += 1;
