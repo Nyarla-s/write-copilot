@@ -39,11 +39,10 @@ export interface QuillEditorRef {
 interface QuillEditorProps {
   placeholder?: string;
   defaultValue?: string;
-  onSelectionChange?: (selection: { index: number; length: number } | null) => void;
 }
 
 const QuillEditor = forwardRef<QuillEditorRef, QuillEditorProps>(
-  ({ placeholder = "在此处进行写作与编辑...", defaultValue = "", onSelectionChange }, ref) => {
+  ({ placeholder = "在此处进行写作与编辑...", defaultValue = "" }, ref) => {
     const containerRef = useRef<HTMLDivElement>(null);
     const quillRef = useRef<Quill | null>(null);
     const isInitializedRef = useRef(false);
@@ -129,13 +128,6 @@ const QuillEditor = forwardRef<QuillEditorRef, QuillEditorProps>(
         if (selectedSize) {
           // 对整个文档应用字体大小（引用块由 CSS !important 覆盖）
           quillRef.current.formatText(0, quillRef.current.getLength(), "size", selectedSize, Quill.sources.API);
-        }
-      });
-
-      // 监听光标选择变化
-      quillRef.current.on("selection-change", (range) => {
-        if (onSelectionChange) {
-          onSelectionChange(range);
         }
       });
 
