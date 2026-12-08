@@ -24,6 +24,7 @@ import {
   Select,
   Modal,
   Checkbox,
+  NumberInput,
 } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 import QuillEditor, { QuillEditorRef } from "./components/QuillEditor";
@@ -85,9 +86,12 @@ interface Prompt {
 
 // 最后使用的 LLM 配置
 interface LastUsed {
-  provider: string;
-  modelName: string;
-  promptId: number;
+  genProvider: string;
+  genModelName: string;
+  genPromptId: number;
+  polishProvider: string;
+  polishModelName: string;
+  polishPromptId: number;
 }
 
 function App() {
@@ -135,6 +139,14 @@ function App() {
   const [polishPrompts, setPolishPrompts] = useState<Prompt[]>([]);
   const [selectedPolishPrompt, setSelectedPolishPrompt] = useState<number | null>(null);
 
+  // 润色 Providers 下拉框状态（使用相同的数据，但状态独立）
+  const [polishProviders, setPolishProviders] = useState<string[]>([]);
+  const [selectedPolishProvider, setSelectedPolishProvider] = useState<string | null>(null);
+
+  // 润色 Models 下拉框状态（使用相同的数据，但状态独立）
+  const [polishModels, setPolishModels] = useState<string[]>([]);
+  const [selectedPolishModel, setSelectedPolishModel] = useState<string | null>(null);
+
   // 添加 Provider 表单状态
   const [showAddProviderModal, setShowAddProviderModal] = useState(false);
   const [isEditMode, setIsEditMode] = useState(false);
@@ -149,6 +161,15 @@ function App() {
   const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [isTestPassed, setIsTestPassed] = useState(false);
   const [showTestWarningModal, setShowTestWarningModal] = useState(false);
+
+  // 导入资料弹窗状态
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [importForm, setImportForm] = useState({
+    path: "",
+    chunkSize: 500 as number | null,
+    overlap: 50 as number | null,
+    embedBatchSize: 10 as number | null,
+  });
 
   // Prompt 表单状态
   const [showPromptModal, setShowPromptModal] = useState(false);
@@ -165,6 +186,9 @@ function App() {
   const [isRefreshingPrompts, setIsRefreshingPrompts] = useState(false);
   const [showOverwritePromptConfirmModal, setShowOverwritePromptConfirmModal] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+
+  // 大模型配置弹窗状态
+  const [showLLMConfigModal, setShowLLMConfigModal] = useState(false);
 
   // 监听进度事件
   useEffect(() => {
@@ -214,48 +238,82 @@ function App() {
         // 1. 刷新 providers
         const providersResult = await invoke<string[]>("list_ai_providers");
         setProviders(providersResult);
+        setPolishProviders(providersResult); // 同时设置润色 providers
 
         if (providersResult.length === 0) {
           return;
         }
 
         // 2. 获取上次使用的配置
-        let lastUsed: { provider: string; modelName: string; promptId: number } | null = null;
+        interface LastUsedConfig {
+          genProvider: string;
+          genModelName: string;
+          genPromptId: number;
+          polishProvider: string;
+          polishModelName: string;
+          polishPromptId: number;
+        }
+        let lastUsed: LastUsedConfig | null = null;
         try {
-          lastUsed = await invoke<{ provider: string; modelName: string; promptId: number } | null>(
-            "get_last_used_llm_cfg"
-          );
+          lastUsed = await invoke<LastUsedConfig | null>("get_last_used_llm_cfg");
         } catch (e) {
           console.error("获取最后使用的配置失败:", e);
         }
 
-        // 3. 设置 provider 选中状态
-        // 注意：设置 selectedProvider 会触发另一个 useEffect 来加载 models
-        if (lastUsed && providersResult.includes(lastUsed.provider)) {
-          setSelectedProvider(lastUsed.provider);
-        } else {
-          setSelectedProvider(providersResult[0]);
-        }
-
-        // 4. 刷新 prompts 并设置选中状态
+        // 3. 刷新 prompts
         const promptsResult = await invoke<Prompt[]>("get_all_prompts");
         setPrompts(promptsResult);
         setPolishPrompts(promptsResult); // 同时设置润色 prompts
 
-        let selectedPromptValue: number | null = null;
-        if (lastUsed && promptsResult.some((p) => p.id === lastUsed.promptId)) {
-          selectedPromptValue = lastUsed.promptId;
-        } else if (promptsResult.length > 0) {
-          selectedPromptValue = promptsResult[0].id;
-        }
-        setSelectedPrompt(selectedPromptValue);
-        setSelectedPolishPrompt(selectedPromptValue); // 同时设置润色 prompt 选中状态
-
-        // 5. 如果有 lastUsed，延迟设置 model 选中状态
-        // 等待 useEffect 加载完 models 后再设置
         if (lastUsed) {
+          // 有 lastUsed 配置，使用返回的值设定
+          
+          // 设置生成 provider
+          if (providersResult.includes(lastUsed.genProvider)) {
+            setSelectedProvider(lastUsed.genProvider);
+          } else {
+            setSelectedProvider(providersResult[0]);
+          }
+          
+          // 设置润色 provider
+          if (providersResult.includes(lastUsed.polishProvider)) {
+            setSelectedPolishProvider(lastUsed.polishProvider);
+          } else {
+            setSelectedPolishProvider(providersResult[0]);
+          }
+          
+          // 设置生成 prompt
+          if (promptsResult.some((p) => p.id === lastUsed.genPromptId)) {
+            setSelectedPrompt(lastUsed.genPromptId);
+          } else if (promptsResult.length > 0) {
+            setSelectedPrompt(promptsResult[0].id);
+          }
+          
+          // 设置润色 prompt
+          if (promptsResult.some((p) => p.id === lastUsed.polishPromptId)) {
+            setSelectedPolishPrompt(lastUsed.polishPromptId);
+          } else if (promptsResult.length > 0) {
+            setSelectedPolishPrompt(promptsResult[0].id);
+          }
+          
+          // 延迟设置 models（等待 useEffect 加载完 models）
           await new Promise((resolve) => setTimeout(resolve, 500));
-          setSelectedModel(lastUsed.modelName);
+          setSelectedModel(lastUsed.genModelName);
+          setSelectedPolishModel(lastUsed.polishModelName);
+        } else {
+          // 没有 lastUsed 配置，使用第一个进行设定
+          
+          // 使用第一个 provider 设定两组
+          setSelectedProvider(providersResult[0]);
+          setSelectedPolishProvider(providersResult[0]);
+          
+          // 使用第一个 prompt 设定两组
+          if (promptsResult.length > 0) {
+            setSelectedPrompt(promptsResult[0].id);
+            setSelectedPolishPrompt(promptsResult[0].id);
+          }
+          
+          // models 会通过 useEffect 自动加载第一个
         }
       } catch (e) {
         console.error("应用初始化失败:", e);
@@ -418,17 +476,24 @@ function App() {
 
   // 监听 provider、model、prompt 变化，保存最后使用的配置
   useEffect(() => {
-    // 只有当三个值都有效时才保存
+    // 只有当生成组的值都有效时才保存
     if (!selectedProvider || !selectedModel || selectedPrompt === null) {
+      return;
+    }
+    // 润色组的值也需要有效
+    if (!selectedPolishProvider || !selectedPolishModel || selectedPolishPrompt === null) {
       return;
     }
 
     const saveLastUsed = async () => {
       try {
         const lastUsed: LastUsed = {
-          provider: selectedProvider,
-          modelName: selectedModel,
-          promptId: selectedPrompt,
+          genProvider: selectedProvider,
+          genModelName: selectedModel,
+          genPromptId: selectedPrompt,
+          polishProvider: selectedPolishProvider,
+          polishModelName: selectedPolishModel,
+          polishPromptId: selectedPolishPrompt,
         };
         await invoke<boolean>("set_update_last_used_llm_cfg", { used: lastUsed });
       } catch (e) {
@@ -437,7 +502,7 @@ function App() {
     };
 
     saveLastUsed();
-  }, [selectedProvider, selectedModel, selectedPrompt]);
+  }, [selectedProvider, selectedModel, selectedPrompt, selectedPolishProvider, selectedPolishModel, selectedPolishPrompt]);
 
   // 当 provider 改变时加载对应的 models
   useEffect(() => {
@@ -463,6 +528,31 @@ function App() {
       }
     })();
   }, [selectedProvider]);
+
+  // 当润色 provider 改变时加载对应的润色 models
+  useEffect(() => {
+    if (!selectedPolishProvider) {
+      setPolishModels([]);
+      setSelectedPolishModel(null);
+      return;
+    }
+    // 清空旧的 models 和选中值
+    setPolishModels([]);
+    setSelectedPolishModel(null);
+    (async () => {
+      try {
+        const result = await invoke<string[]>("list_llm_by_provider", { provider: selectedPolishProvider });
+        setPolishModels(result);
+        // 自动选择第一个
+        if (result.length > 0) {
+          setSelectedPolishModel(result[0]);
+        }
+      } catch (e) {
+        console.error("获取润色 Models 失败:", e);
+        setPolishModels([]);
+      }
+    })();
+  }, [selectedPolishProvider]);
 
   // 保存主内容
   const handleSaveContent = async () => {
@@ -629,7 +719,19 @@ function App() {
 
 
 
-  const handleSelectDirectory = async () => {
+  // 打开导入资料弹窗
+  const openImportModal = () => {
+    setImportForm({
+      path: "",
+      chunkSize: 500,
+      overlap: 50,
+      embedBatchSize: 10,
+    });
+    setShowImportModal(true);
+  };
+
+  // 选择导入目录
+  const handleSelectImportDirectory = async () => {
     try {
       const selected = await open({
         directory: true,
@@ -637,13 +739,33 @@ function App() {
         title: "选择目录",
       });
       if (selected) {
-        const dirPath = selected as string;
-        setSelectedDir(dirPath);
-        setIsProcessing(true);
-        setProgress(null);
-        const result = await invoke<string>("set_work_dir", { path: dirPath });
-        console.log("set_work_dir result:", result);
+        setImportForm((prev) => ({ ...prev, path: selected as string }));
       }
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  // 确认导入
+  const handleConfirmImport = async () => {
+    if (!importForm.path) {
+      alert("请先选择目录");
+      return;
+    }
+
+    try {
+      setShowImportModal(false);
+      setSelectedDir(importForm.path);
+      setIsProcessing(true);
+      setProgress(null);
+
+      const result = await invoke("set_work_dir", {
+        path: importForm.path,
+        targetSize: importForm.chunkSize,
+        overLap: importForm.overlap,
+        embedBatchSize: importForm.embedBatchSize,
+      });
+      console.log("set_work_dir result:", result);
     } catch (e) {
       console.error(e);
       setIsProcessing(false);
@@ -911,162 +1033,82 @@ function App() {
         <ScrollArea flex={1}>
           <Stack gap="sm">
             <Stack gap={2}>
-              <Group justify="space-between" align="center">
-                <Text size="sm" fw={500}>Providers</Text>
-                <Group gap={4}>
-                  <Tooltip label="添加 Provider">
-                    <ActionIcon
-                      variant="subtle"
-                      size="sm"
-                      onClick={openAddProviderModal}
-                    >
-                      ＋
-                    </ActionIcon>
-                  </Tooltip>
-                  <Tooltip label="修改 Provider">
-                    <ActionIcon
-                      variant="subtle"
-                      size="sm"
-                      onClick={openEditProviderModal}
-                      disabled={!selectedProvider}
-                    >
-                      ✎
-                    </ActionIcon>
-                  </Tooltip>
-                  <Tooltip label="删除 Provider">
-                    <ActionIcon
-                      variant="subtle"
-                      size="sm"
-                      color="red"
-                      onClick={handleDeleteProvider}
-                      disabled={!selectedProvider || isDeleting}
-                      loading={isDeleting}
-                    >
-                      ✕
-                    </ActionIcon>
-                  </Tooltip>
-                  <Tooltip label="刷新 Providers">
-                    <ActionIcon
-                      variant="subtle"
-                      size="sm"
-                      onClick={handleRefreshProviders}
-                      disabled={isRefreshing}
-                      loading={isRefreshing}
-                    >
-                      ↻
-                    </ActionIcon>
-                  </Tooltip>
-                </Group>
-              </Group>
+              <Text size="sm" fw={500}>Providers</Text>
               <Select
                 placeholder="选择 AI Provider"
                 data={providers}
                 value={selectedProvider}
                 onChange={setSelectedProvider}
-                onDropdownOpen={() => {
-                  if (providers.length === 0) {
-                    setShowProviderModal(true);
-                  }
-                }}
               />
-              <Stack gap={2}>
-                <Group justify="space-between" align="center">
-                  <Text size="sm" fw={500}>Models</Text>
-                  <Tooltip label="刷新 Models">
-                    <ActionIcon
-                      variant="subtle"
-                      size="sm"
-                      onClick={handleRefreshModels}
-                      disabled={!selectedProvider || isRefreshingModels}
-                      loading={isRefreshingModels}
-                    >
-                      ↻
-                    </ActionIcon>
-                  </Tooltip>
-                </Group>
-                <Select
-                  placeholder="选择 Model"
-                  data={models}
-                  value={selectedModel}
-                  onChange={setSelectedModel}
-                  searchable
-                  disabled={!selectedProvider || models.length === 0}
-                />
-              </Stack>
-              <Stack gap={2}>
-                <Group justify="space-between" align="center">
-                  <Text size="sm" fw={500}>Prompts</Text>
-                  <Group gap={4}>
-                    <Tooltip label="添加 Prompt">
-                      <ActionIcon variant="subtle" size="sm" onClick={openAddPromptModal}>
-                        ＋
-                      </ActionIcon>
-                    </Tooltip>
-                    <Tooltip label="修改 Prompt">
-                      <ActionIcon
-                        variant="subtle"
-                        size="sm"
-                        onClick={openEditPromptModal}
-                        disabled={selectedPrompt === null}
-                      >
-                        ✎
-                      </ActionIcon>
-                    </Tooltip>
-                    <Tooltip label="删除 Prompt">
-                      <ActionIcon
-                        variant="subtle"
-                        size="sm"
-                        color="red"
-                        onClick={handleDeletePrompt}
-                        disabled={selectedPrompt === null || isPromptDeleting}
-                        loading={isPromptDeleting}
-                      >
-                        ✕
-                      </ActionIcon>
-                    </Tooltip>
-                    <Tooltip label="刷新 Prompts">
-                      <ActionIcon
-                        variant="subtle"
-                        size="sm"
-                        onClick={handleRefreshPrompts}
-                        disabled={isRefreshingPrompts}
-                        loading={isRefreshingPrompts}
-                      >
-                        ↻
-                      </ActionIcon>
-                    </Tooltip>
-                  </Group>
-                </Group>
-                <Select
-                  placeholder="选择 Prompt"
-                  data={prompts.map((p) => ({ value: String(p.id), label: p.name }))}
-                  value={selectedPrompt !== null ? String(selectedPrompt) : null}
-                  onChange={(value) => setSelectedPrompt(value ? Number(value) : null)}
-                  searchable
-                />
-              </Stack>
-              <Stack gap={2}>
-                <Group justify="space-between" align="center">
-                  <Text size="sm" fw={500}>润色 Prompt</Text>
-                </Group>
-                <Select
-                  placeholder="选择润色 Prompt"
-                  data={polishPrompts.map((p) => ({ value: String(p.id), label: p.name }))}
-                  value={selectedPolishPrompt !== null ? String(selectedPolishPrompt) : null}
-                  onChange={(value) => setSelectedPolishPrompt(value ? Number(value) : null)}
-                  searchable
-                />
-              </Stack>
+            </Stack>
+            <Stack gap={2}>
+              <Text size="sm" fw={500}>Models</Text>
+              <Select
+                placeholder="选择 Model"
+                data={models}
+                value={selectedModel}
+                onChange={setSelectedModel}
+                searchable
+                disabled={!selectedProvider || models.length === 0}
+              />
+            </Stack>
+            <Stack gap={2}>
+              <Text size="sm" fw={500}>Prompts</Text>
+              <Select
+                placeholder="选择 Prompt"
+                data={prompts.map((p) => ({ value: String(p.id), label: p.name }))}
+                value={selectedPrompt !== null ? String(selectedPrompt) : null}
+                onChange={(value) => setSelectedPrompt(value ? Number(value) : null)}
+                searchable
+              />
+            </Stack>
+            <Divider />
+            <Stack gap={2}>
+              <Text size="sm" fw={500}>润色 Providers</Text>
+              <Select
+                placeholder="选择润色 AI Provider"
+                data={polishProviders}
+                value={selectedPolishProvider}
+                onChange={setSelectedPolishProvider}
+              />
+            </Stack>
+            <Stack gap={2}>
+              <Text size="sm" fw={500}>润色 Models</Text>
+              <Select
+                placeholder="选择润色 Model"
+                data={polishModels}
+                value={selectedPolishModel}
+                onChange={setSelectedPolishModel}
+                searchable
+                disabled={!selectedPolishProvider || polishModels.length === 0}
+              />
+            </Stack>
+            <Stack gap={2}>
+              <Text size="sm" fw={500}>润色 Prompt</Text>
+              <Select
+                placeholder="选择润色 Prompt"
+                data={polishPrompts.map((p) => ({ value: String(p.id), label: p.name }))}
+                value={selectedPolishPrompt !== null ? String(selectedPolishPrompt) : null}
+                onChange={(value) => setSelectedPolishPrompt(value ? Number(value) : null)}
+                searchable
+              />
             </Stack>
             <Divider />
             <Button
               variant="light"
               fullWidth
-              onClick={handleSelectDirectory}
+              onClick={openImportModal}
               loading={isProcessing}
               disabled={isProcessing}
             >
               {isProcessing ? "处理中..." : "导入新资料"}
+            </Button>
+            <Button
+              variant="light"
+              fullWidth
+              onClick={() => setShowLLMConfigModal(true)}
+            >
+              大模型配置
             </Button>
             {selectedDir && (
               <Paper p="xs" withBorder radius="sm">
@@ -1394,6 +1436,258 @@ function App() {
             仍要保存
           </Button>
         </Group>
+      </Stack>
+    </Modal>
+
+    {/* 导入资料弹窗 */}
+    <Modal
+      opened={showImportModal}
+      onClose={() => setShowImportModal(false)}
+      title="导入新资料"
+      centered
+      size="md"
+    >
+      <Stack gap="md">
+        <Stack gap="xs">
+          <Text size="sm" fw={500}>
+            选择目录
+          </Text>
+          <Group gap="sm">
+            <TextInput
+              style={{ flex: 1 }}
+              value={importForm.path}
+              placeholder="请选择要导入的资料目录"
+              readOnly
+            />
+            <Button variant="light" onClick={handleSelectImportDirectory}>
+              浏览
+            </Button>
+          </Group>
+        </Stack>
+
+        <NumberInput
+          label="Chunk Size"
+          description="每个文本块的目标大小（字符数）"
+          placeholder="500"
+          value={importForm.chunkSize ?? ""}
+          onChange={(value) => setImportForm((prev) => ({ ...prev, chunkSize: value as number }))}
+          min={1}
+          max={10000}
+          step={100}
+        />
+
+        <NumberInput
+          label="Overlap"
+          description="相邻文本块的重叠大小（字符数）"
+          placeholder="50"
+          value={importForm.overlap ?? ""}
+          onChange={(value) => setImportForm((prev) => ({ ...prev, overlap: value as number }))}
+          min={1}
+          max={10000}
+          step={10}
+        />
+
+        <NumberInput
+          label="Embed Batch Size"
+          description="向量化处理的批次大小"
+          placeholder="10"
+          value={importForm.embedBatchSize ?? ""}
+          onChange={(value) => setImportForm((prev) => ({ ...prev, embedBatchSize: value as number }))}
+          min={1}
+          max={8192}
+          step={1}
+        />
+
+        <Group justify="flex-end" gap="sm" mt="md">
+          <Button variant="default" onClick={() => setShowImportModal(false)}>
+            取消
+          </Button>
+          <Button onClick={handleConfirmImport}>确定</Button>
+        </Group>
+      </Stack>
+    </Modal>
+
+    {/* 大模型配置弹窗 */}
+    <Modal
+      opened={showLLMConfigModal}
+      onClose={() => setShowLLMConfigModal(false)}
+      title="大模型配置"
+      centered
+      size="lg"
+    >
+      <Stack gap="md">
+        {/* 生成配置 */}
+        <Stack gap={2}>
+          <Group justify="space-between" align="center">
+            <Text size="sm" fw={500}>Providers</Text>
+            <Group gap={4}>
+              <Tooltip label="添加 Provider">
+                <ActionIcon
+                  variant="subtle"
+                  size="sm"
+                  onClick={openAddProviderModal}
+                >
+                  ＋
+                </ActionIcon>
+              </Tooltip>
+              <Tooltip label="修改 Provider">
+                <ActionIcon
+                  variant="subtle"
+                  size="sm"
+                  onClick={openEditProviderModal}
+                  disabled={!selectedProvider}
+                >
+                  ✎
+                </ActionIcon>
+              </Tooltip>
+              <Tooltip label="删除 Provider">
+                <ActionIcon
+                  variant="subtle"
+                  size="sm"
+                  color="red"
+                  onClick={handleDeleteProvider}
+                  disabled={!selectedProvider || isDeleting}
+                  loading={isDeleting}
+                >
+                  ✕
+                </ActionIcon>
+              </Tooltip>
+              <Tooltip label="刷新 Providers">
+                <ActionIcon
+                  variant="subtle"
+                  size="sm"
+                  onClick={handleRefreshProviders}
+                  disabled={isRefreshing}
+                  loading={isRefreshing}
+                >
+                  ↻
+                </ActionIcon>
+              </Tooltip>
+            </Group>
+          </Group>
+          <Select
+            placeholder="选择 AI Provider"
+            data={providers}
+            value={selectedProvider}
+            onChange={setSelectedProvider}
+            onDropdownOpen={() => {
+              if (providers.length === 0) {
+                setShowProviderModal(true);
+              }
+            }}
+          />
+        </Stack>
+        <Stack gap={2}>
+          <Group justify="space-between" align="center">
+            <Text size="sm" fw={500}>Models</Text>
+            <Tooltip label="刷新 Models">
+              <ActionIcon
+                variant="subtle"
+                size="sm"
+                onClick={handleRefreshModels}
+                disabled={!selectedProvider || isRefreshingModels}
+                loading={isRefreshingModels}
+              >
+                ↻
+              </ActionIcon>
+            </Tooltip>
+          </Group>
+          <Select
+            placeholder="选择 Model"
+            data={models}
+            value={selectedModel}
+            onChange={setSelectedModel}
+            searchable
+            disabled={!selectedProvider || models.length === 0}
+          />
+        </Stack>
+        <Stack gap={2}>
+          <Group justify="space-between" align="center">
+            <Text size="sm" fw={500}>Prompts</Text>
+            <Group gap={4}>
+              <Tooltip label="添加 Prompt">
+                <ActionIcon variant="subtle" size="sm" onClick={openAddPromptModal}>
+                  ＋
+                </ActionIcon>
+              </Tooltip>
+              <Tooltip label="修改 Prompt">
+                <ActionIcon
+                  variant="subtle"
+                  size="sm"
+                  onClick={openEditPromptModal}
+                  disabled={selectedPrompt === null}
+                >
+                  ✎
+                </ActionIcon>
+              </Tooltip>
+              <Tooltip label="删除 Prompt">
+                <ActionIcon
+                  variant="subtle"
+                  size="sm"
+                  color="red"
+                  onClick={handleDeletePrompt}
+                  disabled={selectedPrompt === null || isPromptDeleting}
+                  loading={isPromptDeleting}
+                >
+                  ✕
+                </ActionIcon>
+              </Tooltip>
+              <Tooltip label="刷新 Prompts">
+                <ActionIcon
+                  variant="subtle"
+                  size="sm"
+                  onClick={handleRefreshPrompts}
+                  disabled={isRefreshingPrompts}
+                  loading={isRefreshingPrompts}
+                >
+                  ↻
+                </ActionIcon>
+              </Tooltip>
+            </Group>
+          </Group>
+          <Select
+            placeholder="选择 Prompt"
+            data={prompts.map((p) => ({ value: String(p.id), label: p.name }))}
+            value={selectedPrompt !== null ? String(selectedPrompt) : null}
+            onChange={(value) => setSelectedPrompt(value ? Number(value) : null)}
+            searchable
+          />
+        </Stack>
+        <Divider />
+
+        {/* 润色配置 */}
+        <Stack gap={2}>
+          <Text size="sm" fw={500}>润色 Providers</Text>
+          <Select
+            placeholder="选择润色 AI Provider"
+            data={polishProviders}
+            value={selectedPolishProvider}
+            onChange={setSelectedPolishProvider}
+          />
+        </Stack>
+        <Stack gap={2}>
+          <Text size="sm" fw={500}>润色 Models</Text>
+          <Select
+            placeholder="选择润色 Model"
+            data={polishModels}
+            value={selectedPolishModel}
+            onChange={setSelectedPolishModel}
+            searchable
+            disabled={!selectedPolishProvider || polishModels.length === 0}
+          />
+        </Stack>
+        <Stack gap={2}>
+          <Group justify="space-between" align="center">
+            <Text size="sm" fw={500}>润色 Prompt</Text>
+          </Group>
+          <Select
+            placeholder="选择润色 Prompt"
+            data={polishPrompts.map((p) => ({ value: String(p.id), label: p.name }))}
+            value={selectedPolishPrompt !== null ? String(selectedPolishPrompt) : null}
+            onChange={(value) => setSelectedPolishPrompt(value ? Number(value) : null)}
+            searchable
+          />
+        </Stack>
       </Stack>
     </Modal>
 
