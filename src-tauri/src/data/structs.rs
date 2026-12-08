@@ -1,6 +1,7 @@
 use parking_lot::Mutex as ParkingLock;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use time::OffsetDateTime;
 use tokio_util::sync::CancellationToken;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -148,4 +149,46 @@ pub struct LastUsed {
 pub struct Clientcfg {
     key: String,
     value: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookChapter {
+    pub id: i64,
+    pub book_id: i64,
+    pub chapter: String,
+    pub chapter_id: i64,
+    pub base64ed_content: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub last_modified: OffsetDateTime,
+    pub deleted: bool,
+}
+// TODO add workplace
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookChapterIn {
+    pub book_id: i64,
+    pub chapter: String,
+    pub chapter_id: i64,
+    pub base64ed_content: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub last_modified: OffsetDateTime,
+    pub deleted: bool,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Book {
+    pub book_id: i64,
+    pub book_name: String,
+    pub author: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub last_modified: OffsetDateTime,
+    pub deleted: bool,
 }

@@ -54,6 +54,40 @@ impl Database {
             CREATE TABLE IF NOT EXISTS client_cfg (
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL);
+
+            CREATE TABLE book (
+                book_id       INTEGER PRIMARY KEY AUTOINCREMENT,
+                book_name     TEXT    NOT NULL,
+                author        TEXT    NOT NULL,
+                created_at    TEXT    NOT NULL,
+                last_modified TEXT    NOT NULL,
+                deleted       INTEGER NOT NULL DEFAULT 0  -- 0 = false, 1 = true
+            );
+
+            -- 常用索引
+            CREATE INDEX idx_book_deleted ON book (deleted);
+
+
+            CREATE TABLE book_chapter (
+                id                INTEGER PRIMARY KEY AUTOINCREMENT,
+                book_id           INTEGER NOT NULL,
+                chapter           TEXT    NOT NULL,
+                chapter_id        INTEGER NOT NULL,
+                base64ed_content  TEXT    NOT NULL,
+                created_at        TEXT    NOT NULL,
+                last_modified     TEXT    NOT NULL,
+                deleted           INTEGER NOT NULL DEFAULT 0  -- 0 = false, 1 = true
+            );
+
+            -- 常用索引（根据实际查询需求调整）
+            CREATE INDEX idx_book_chapter_book_id ON book_chapter (book_id);
+            CREATE INDEX idx_book_chapter_chapter_id ON book_chapter (chapter_id);
+
+            -- 如果业务上要求同一本书下的 chapter_id 必须唯一，可以加上联合唯一索引：
+            -- CREATE UNIQUE INDEX uk_book_chapter_book_chapter ON book_chapter (book_id, chapter_id) WHERE deleted = 0;
+
+
+
             ",
         )?;
 
