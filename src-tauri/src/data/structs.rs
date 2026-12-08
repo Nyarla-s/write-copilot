@@ -135,9 +135,12 @@ pub struct ChatRequestDto {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LastUsed {
-    pub provider: String,
-    pub model_name: String,
-    pub prompt_id: i64,
+    pub gen_provider: String,
+    pub gen_model_name: String,
+    pub gen_prompt_id: i64,
+    pub polish_provider: String,
+    pub polish_model_name: String,
+    pub polish_prompt_id: i64,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
