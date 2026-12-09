@@ -86,7 +86,7 @@ pub fn setup_logger() -> Result<(), Box<dyn Error>> {
                 message
             ))
         })
-        .level(LevelFilter::Debug)
+        .level(LevelFilter::Error)
         .chain(std::io::stdout())
         .chain(fern::log_file(log_file)?)
         .apply()?;
