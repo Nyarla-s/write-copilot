@@ -28,9 +28,9 @@ jobs:
         uses: ilammy/msvc-dev-cmd@v1
 
       - name: Install CUDA Toolkit
-        uses: Jimver/cuda-toolkit@v0.2.16
+        uses: Jimver/cuda-toolkit@v0.2.36
         with:
-          cuda: '12.8.0'                    # ✅ 修改点：必须使用完整版本号
+          cuda: '12.8.2'                    # ✅ 修改点：必须使用完整版本号
           method: 'network'
           sub-packages: '["nvcc", "cudart"]'
 
