@@ -71,7 +71,7 @@ export default function Sidebar(props: SidebarProps) {
   };
 
   const handleModelsFocus = async () => {
-    if (!selectedProvider ) return;
+    if (!selectedProvider ){console.log("dianji le fanhuile "); return;}
     try {
       const result = await invoke<string[]>("list_llm_by_provider", { provider: selectedProvider, forceUpdate: false });
       setModels(result);
@@ -90,6 +90,7 @@ export default function Sidebar(props: SidebarProps) {
       console.error("获取润色 Providers 失败:", e);
     }
   };
+
 
   const handlePolishModelsFocus = async () => {
     if (!selectedPolishProvider) return;

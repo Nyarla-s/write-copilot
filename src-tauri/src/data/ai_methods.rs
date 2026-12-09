@@ -42,7 +42,7 @@ pub async fn list_model_by_provider(provider: &str, force: bool) -> Result<Vec<S
     if force {
         reload_all_config().await?;
     }
-    Ok(get_models_or_empty(provider.to_lowercase().as_str()))
+    Ok(get_models_or_empty(provider.to_lowercase().as_str()).await?)
 }
 
 pub async fn cancel_request(
@@ -387,6 +387,7 @@ pub async fn delete_llm_cfg(provider_name: &str) -> Result<String, AppError> {
 }
 
 pub async fn reload_all_config() -> Result<(), AppError> {
+    debug!("reload_all_config-called");
     let new_keys = load_api_key_from_env()?;
     {
         let mut guard = API_KEYS.write();

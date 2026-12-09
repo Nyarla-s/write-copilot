@@ -18,6 +18,7 @@ use tauri::{Emitter, Runtime};
 use time::OffsetDateTime;
 use time::macros::format_description;
 use xxhash_rust::xxh64::Xxh64;
+use crate::data::ai_methods::reload_all_config;
 
 pub struct DataState {
     pub(crate) db: Arc<Database>,
@@ -86,7 +87,7 @@ pub fn setup_logger() -> Result<(), Box<dyn Error>> {
                 message
             ))
         })
-        .level(LevelFilter::Error)
+        .level(LevelFilter::Debug)
         .chain(std::io::stdout())
         .chain(fern::log_file(log_file)?)
         .apply()?;

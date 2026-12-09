@@ -74,7 +74,7 @@ function App() {
     const initializeApp = async () => {
       await new Promise((resolve) => setTimeout(resolve, 1000));
       try {
-        const providersResult = await invoke<string[]>("list_ai_providers");
+        const providersResult = await invoke<string[]>("list_ai_providers", {force: false});
         setProviders(providersResult);
         setPolishProviders(providersResult);
         if (providersResult.length === 0) return;

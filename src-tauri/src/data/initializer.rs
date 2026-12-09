@@ -1,6 +1,6 @@
 use crate::custom_err::apperror::AppError;
 use crate::data::structs::LLMConfig;
-use log::warn;
+use log::{debug, error, warn};
 use parking_lot::RwLock;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::sync::LazyLock;
 use tokio::sync::OnceCell;
+use tracing::field::debug;
 
 pub static API_KEYS: LazyLock<RwLock<HashMap<String, LLMConfig>>> = LazyLock::new(|| {
     RwLock::new(load_api_key_from_env().expect("Failed to load API keys from env"))
@@ -15,17 +16,19 @@ pub static API_KEYS: LazyLock<RwLock<HashMap<String, LLMConfig>>> = LazyLock::ne
 
 pub static MODEL_LISTS: OnceCell<RwLock<HashMap<String, Vec<String>>>> = OnceCell::const_new();
 
-pub fn get_models_or_empty(key: &str) -> Vec<String> {
-    if let Some(rw_lock) = MODEL_LISTS.get() {
-        let guard = rw_lock.read();
-        guard.get(key).cloned().unwrap_or_default()
-    } else {
-        Vec::new()
-    }
+pub async fn get_models_or_empty(key: &str) -> Result<Vec<String>, AppError> {
+    debug!("get_models_or_empty");
+    let res = MODEL_LISTS
+        .get_or_try_init(|| async {
+            let models = fetch_models().await?;
+            Ok::<_, AppError>(RwLock::new(models))
+        })
+        .await?;
+    Ok(res.read().get(key).cloned().unwrap_or_default())
 }
 
-pub async fn fetch_models(
-) -> Result<HashMap<String, Vec<String>>, AppError> {
+pub async fn fetch_models() -> Result<HashMap<String, Vec<String>>, AppError> {
+    debug!("fetch_models call start");
     let mut res = HashMap::new();
 
     let configs: Vec<LLMConfig> = {
@@ -71,7 +74,6 @@ static HTTP_CLIENT: LazyLock<Client> = LazyLock::new(|| {
         .build()
         .expect("Failed to build HTTP client")
 });
-
 
 /// 外层包装结构体，用于映射 TOML 的根层级
 #[derive(Debug, Deserialize)]
