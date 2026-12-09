@@ -362,9 +362,11 @@ function App() {
             providers={providers} models={models} prompts={prompts}
             selectedProvider={selectedProvider} selectedModel={selectedModel} selectedPrompt={selectedPrompt}
             setSelectedProvider={setSelectedProvider} setSelectedModel={setSelectedModel} setSelectedPrompt={setSelectedPrompt}
+            setProviders={setProviders} setModels={setModels} setPrompts={setPrompts}
             polishProviders={polishProviders} polishModels={polishModels} polishPrompts={polishPrompts}
             selectedPolishProvider={selectedPolishProvider} selectedPolishModel={selectedPolishModel} selectedPolishPrompt={selectedPolishPrompt}
             setSelectedPolishProvider={setSelectedPolishProvider} setSelectedPolishModel={setSelectedPolishModel} setSelectedPolishPrompt={setSelectedPolishPrompt}
+            setPolishProviders={setPolishProviders} setPolishModels={setPolishModels} setPolishPrompts={setPolishPrompts}
             isProcessing={isProcessing} progress={progress} isEmbedding={isEmbedding} embedProgress={embedProgress}
             onOpenImportModal={() => setShowImportModal(true)}
             onOpenLLMConfigModal={() => setShowLLMConfigModal(true)}
@@ -397,10 +399,6 @@ function App() {
 
       <LLMConfigModal
         opened={showLLMConfigModal} onClose={() => setShowLLMConfigModal(false)}
-        providers={providers} models={models} prompts={prompts}
-        selectedProvider={selectedProvider} selectedModel={selectedModel} selectedPrompt={selectedPrompt}
-        setSelectedModel={setSelectedModel}
-        setProviders={setProviders} setModels={setModels} setPrompts={setPrompts} setPolishPrompts={setPolishPrompts}
       />
 
       <ImportModal opened={showImportModal} onClose={() => setShowImportModal(false)} onConfirm={handleConfirmImport} />

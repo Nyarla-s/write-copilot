@@ -1,7 +1,6 @@
 use crate::custom_err::apperror::AppError;
 use crate::data::initializer::{
-    API_KEYS, MODEL_LISTS, fetch_models, get_models_or_empty,
-    load_api_key_from_env,
+    API_KEYS, MODEL_LISTS, fetch_models, get_models_or_empty, load_api_key_from_env,
 };
 use log::{debug, error, info};
 use parking_lot::RwLock;
@@ -21,8 +20,11 @@ use time::OffsetDateTime;
 use tokio_util::sync::CancellationToken;
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, Value};
 
-pub async fn list_providers() -> Result<Vec<String>, AppError> {
-    reload_all_config().await?;
+pub async fn list_providers(force: bool) -> Result<Vec<String>, AppError> {
+    debug!(" list_providers  force: {}", force);
+    if force {
+        reload_all_config().await?;
+    }
     let providers: Vec<String> = API_KEYS.read().keys().cloned().collect();
     Ok(providers)
 }
@@ -36,6 +38,7 @@ pub fn get_provider_config(provider_name: &str) -> Result<LLMConfig, AppError> {
 }
 
 pub async fn list_model_by_provider(provider: &str, force: bool) -> Result<Vec<String>, AppError> {
+    debug!("Listing models for {}  {} ", provider, force);
     if force {
         reload_all_config().await?;
     }

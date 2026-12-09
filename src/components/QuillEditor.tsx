@@ -42,7 +42,7 @@ interface QuillEditorProps {
 }
 
 const QuillEditor = forwardRef<QuillEditorRef, QuillEditorProps>(
-  ({ placeholder = "在此处进行写作与编辑...", defaultValue = "" }, ref) => {
+  ({ placeholder = "", defaultValue = "" }, ref) => {
     const containerRef = useRef<HTMLDivElement>(null);
     const quillRef = useRef<Quill | null>(null);
     const isInitializedRef = useRef(false);

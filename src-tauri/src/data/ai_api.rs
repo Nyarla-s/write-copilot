@@ -12,8 +12,8 @@ use crate::data::structs::{
 use tauri::State;
 
 #[tauri::command]
-pub async fn list_ai_providers() -> Result<Vec<String>, ErrorResponse> {
-    list_providers().await.map_err(ErrorResponse::from)
+pub async fn list_ai_providers(force: bool) -> Result<Vec<String>, ErrorResponse> {
+    list_providers(force).await.map_err(ErrorResponse::from)
 }
 
 #[tauri::command]
@@ -33,7 +33,7 @@ pub async fn list_llm_by_provider(
     provider: String,
     force_update: bool,
 ) -> Result<Vec<String>, ErrorResponse> {
-    list_model_by_provider(provider.as_str(), force_update)
+    list_model_by_provider(&provider, force_update)
         .await
         .map_err(ErrorResponse::from)
 }
