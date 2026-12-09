@@ -15,30 +15,55 @@ jobs:
         os: [windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
           node-version: 22
 
-      # 3. 激活 MSVC 环境（让 cl.exe 进入 PATH，nvcc 需要它）
+      # 激活 MSVC 环境（让 cl.exe 进入 PATH，nvcc 需要它）
       - name: Setup MSVC
         uses: ilammy/msvc-dev-cmd@v1
 
-      # 4. 安装 CUDA Toolkit（关键步骤）
+      # 安装 CUDA Toolkit（只安装 nvcc 和运行时库，不安装驱动）
       - name: Install CUDA Toolkit
-        uses: Jimver/cuda-toolkit@v0.2
+        uses: Jimver/cuda-toolkit@v0.2.16
         with:
-          cuda: '12.8'        # 12.8 支持 RTX 5070 / compute_120a
-          method: 'network'
+          cuda: '12.8'                      # CUDA 版本，与本地保持一致
+          method: 'network'                 # 网络安装，节省空间
+          sub-packages: '["nvcc", "cudart"]' # 只要编译器和运行时，不要完整工具包
 
-      # 5. 验证环境（可选，便于排查）
+      # 设置 CUDA 环境变量（关键步骤，解决 NvccNotFound）
+      - name: Set CUDA environment
+        shell: pwsh
+        run: |
+          $cudaPath = "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8"
+          $cudaBin  = "$cudaPath\bin"
+
+          # 将 CUDA bin 目录加入 PATH
+          $cudaBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+          # 设置环境变量供 build.rs 等使用
+          "CUDA_PATH=$cudaPath"  | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "CUDA_HOME=$cudaPath"  | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "NVCC=$cudaBin\nvcc.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      # 验证工具链是否可用（失败会立即报错）
       - name: Verify toolchain
         shell: pwsh
         run: |
+          if (-not (Get-Command nvcc -ErrorAction SilentlyContinue)) {
+            throw "nvcc not found in PATH"
+          }
           nvcc --version
           where.exe cl
-          echo "CUDA_PATH=$env:CUDA_PATH"
+          Write-Host "CUDA_PATH=$env:CUDA_PATH"
+          Write-Host "CUDA_HOME=$env:CUDA_HOME"
+          Write-Host "NVCC=$env:NVCC"
 
+      # 启用 pnpm
       - name: Enable corepack
         run: corepack enable
 
@@ -48,10 +73,26 @@ jobs:
       - uses: pnpm/action-setup@v4
         with:
           version: 12
-      - uses: dtolnay/rust-toolchain@stable
-      - run: pnpm install
-      - run: pnpm tauri build
 
+      # 安装 Rust 工具链
+      - uses: dtolnay/rust-toolchain@stable
+
+      # 安装前端依赖
+      - name: Install dependencies
+        run: pnpm install
+
+      # 构建 Tauri 应用
+      - name: Build
+        run: pnpm tauri build
+        env:
+          # 显式提供 CUDA 相关环境变量，确保 cargo 能找到 nvcc
+          CUDA_PATH: "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v12.8"
+          CUDA_HOME: "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v12.8"
+          NVCC: "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v12.8\\bin\\nvcc.exe"
+          # 离线模式，避免 sqlx 在构建时尝试连接数据库
+          SQLX_OFFLINE: true
+
+      # 上传构建产物到 Release
       - name: Upload to Release
         uses: softprops/action-gh-release@v2
         with:
@@ -60,5 +101,3 @@ jobs:
           prerelease: false
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          SQLX_OFFLINE: true
-
