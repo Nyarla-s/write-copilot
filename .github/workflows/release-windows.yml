@@ -13,7 +13,7 @@ jobs:
   release:
     strategy:
       matrix:
-        os: [windows-latest]
+        os: [windows-2022]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout
