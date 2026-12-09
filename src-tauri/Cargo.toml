@@ -56,7 +56,7 @@ rig = "0.44.0"
 tokio-util = "0.7.20"
 tokio = { version = "1.52.3", features = ["macros", "rt-multi-thread"] }
 rig-core = "0.44.0"
-
+xxhash-rust = { version = "0.8.21", features = ["xxh64"] }
 # 用于解析 config.son
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration
 [profile.release]

@@ -1,22 +1,23 @@
 use crate::data::db_sqlite::Database;
 use crate::data::file_reader::find_dirs_with_extension;
 use crate::data::reranker::RerankEngine;
-use crate::data::structs::ChunkMetadata;
+use crate::data::structs::{BookIn, ChunkMetadata};
 use crate::data::txt_embedding::LocalCandleEngine;
 use crate::data::txt_splitter::split_file_into_chunks;
 use crate::data::txt_tantivy::TantivyEngine;
 use crate::data::txt_usearch::UsearchEngine;
-use anyhow::{Context, Result, format_err};
+use anyhow::{Result, format_err};
 use log::{LevelFilter, debug, error, info};
 use std::collections::HashMap;
 use std::error::Error;
 use std::fs;
+use std::io::Read;
 use std::path::PathBuf;
 use std::sync::Arc;
-use tauri::Manager;
-use tauri::{App, Emitter, Runtime};
+use tauri::{Emitter, Runtime};
 use time::OffsetDateTime;
 use time::macros::format_description;
+use xxhash_rust::xxh64::Xxh64;
 
 pub struct DataState {
     pub(crate) db: Arc<Database>,
@@ -299,6 +300,22 @@ pub async fn embed_and_index_chunks<R: Runtime>(
     Ok(())
 }
 
+pub fn get_book_hash_u64(path: &PathBuf) -> Result<String> {
+    let mut file = fs::File::open(path)?;
+    let mut hasher = Xxh64::new(0);
+
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buffer[..n]);
+    }
+
+    Ok(format!("{:016x}", hasher.digest())) // 直接返回 u64！
+}
+
 pub fn save_file<R: Runtime>(
     root: &str,
     db: Arc<Database>,
@@ -326,13 +343,32 @@ pub fn save_file<R: Runtime>(
     let mut failed_files = 0usize;
 
     for (index, path) in all_txt_file.iter().enumerate() {
+        let path_str = path.file_name().unwrap_or_default().to_string_lossy();
+
         // 发送当前文件处理进度
-        let _ = app.emit("save-progress", serde_json::json!({
-            "phase": "processing",
-            "current": index + 1,
-            "total": total_files,
-            "message": format!("处理文件 {}/{}: {}", index + 1, total_files, path.file_name().unwrap_or_default().to_string_lossy())
-        }));
+        let _ = app.emit(
+            "save-progress",
+            serde_json::json!({
+                "phase": "processing",
+                "current": index + 1,
+                "total": total_files,
+                "message": format!("处理文件 {}/{}: {}", index + 1, total_files, &path_str)
+            }),
+        );
+
+        let book_hash_res = get_book_hash_u64(path);
+
+        let book_saved = match book_hash_res {
+            Ok(hash) => (db.book_exists_by_res(&hash).unwrap_or(false), hash),
+            Err(e) => {
+                error!("hash book {} failed reason {}", &path_str, e);
+                (false, String::from(""))
+            }
+        };
+
+        if book_saved.0 {
+            continue;
+        }
 
         // 1. 文本切片
         let chunks = match split_file_into_chunks(
@@ -357,7 +393,12 @@ pub fn save_file<R: Runtime>(
         // 2. 写入 SQLite (元数据与原文)
         if let Err(e) = db.insert_chunks_batch(&chunks) {
             failed_files += 1;
-            error!(" SQLite 写入失败 {:?}: {}", path, e);
+            error!("chunks SQLite 写入失败 {:?}: {}", path, e);
+            continue;
+        }
+
+        if let Err(e) = db.upsert_book(&book_saved.1, &path_str) {
+            error!("book hash SQLite 写入失败 {:?}: {}", path, e);
             continue;
         }
 
@@ -590,7 +631,7 @@ pub fn search_in_txt(
 
                 // 根据 rerank 结果重新排序
                 // rerank_results 已经按 score 降序排序，index 对应 candidates 的原始索引
-                let mut reranked_result: Vec<(ChunkMetadata, f32)> = rerank_results
+                let reranked_result: Vec<(ChunkMetadata, f32)> = rerank_results
                     .into_iter()
                     .filter_map(|rerank_result| {
                         if rerank_result.index < result.len() {

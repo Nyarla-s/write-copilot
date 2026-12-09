@@ -1,8 +1,8 @@
-use crate::data::structs::{ChunkMetadata, PromptDBOut};
+use crate::data::structs::{BookIn, ChunkMetadata, PromptDBOut};
 use anyhow::Result;
 use log::debug;
 use rusqlite::{Connection, params};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use time::OffsetDateTime;
 
@@ -83,7 +83,9 @@ impl Database {
             -- 如果业务上要求同一本书下的 chapter_id 必须唯一，可以加上联合唯一索引：
             CREATE UNIQUE INDEX IF NOT EXISTS uk_book_chapter_book_chapter ON book_chapter (book_id, chapter_id) WHERE deleted = 0;
 
-
+            CREATE TABLE IF NOT EXISTS books (
+            book_hash TEXT PRIMARY KEY,  -- 主键
+            path TEXT NOT NULL);
 
             ",
         )?;
@@ -500,5 +502,28 @@ impl Database {
             })?
             .collect::<std::result::Result<Vec<_>, _>>()?;
         Ok(cfgs)
+    }
+
+    pub fn book_exists_by_res(&self, book_hash: &String) -> Result<bool> {
+        // 使用 reader 连接（只读操作）
+        let conn = self.reader.lock().expect("Failed to lock database reader");
+        // EXISTS 查询：SQLite 找到第一条匹配就立即返回，不扫描全表
+        let exists: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM books WHERE book_hash = ?1)",
+            params![book_hash],
+            |row| row.get(0),
+        )?;
+        Ok(exists)
+    }
+
+    pub fn upsert_book(&self, book_hash: &str, path: &str) -> Result<()> {
+        let conn = self.writer.lock().expect("Failed to lock database writer");
+
+        conn.execute(
+            "INSERT OR REPLACE INTO books (book_hash, path) VALUES (?1, ?2)",
+            params![book_hash, path],
+        )?;
+
+        Ok(())
     }
 }

@@ -185,3 +185,11 @@ pub struct Book {
     pub last_modified: OffsetDateTime,
     pub deleted: bool,
 }
+
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BookIn {
+    pub book_hash: String,
+    pub path: String,
+}

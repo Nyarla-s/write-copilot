@@ -11603,6 +11603,7 @@ dependencies = [
  "tracing",
  "usearch",
  "walkdir",
+ "xxhash-rust",
 ]
 
 [[package]]
