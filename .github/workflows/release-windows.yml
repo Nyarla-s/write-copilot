@@ -79,6 +79,8 @@ jobs:
           CUDA_PATH: "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v12.8"
           CUDA_HOME: "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v12.8"
           NVCC: "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v12.8\\bin\\nvcc.exe"
+          # 关键：显式指定 GPU 计算能力，避免 CI 上 nvidia-smi 检测失败
+          CUDA_COMPUTE_CAP: "120"
           SQLX_OFFLINE: true
 
       - name: Upload to Release
