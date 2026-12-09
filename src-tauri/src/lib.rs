@@ -15,12 +15,7 @@ use log::{error, info};
 use parking_lot::Mutex as ParkingLock;
 use std::collections::HashMap;
 use tauri::{Manager, State};
-
-// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-#[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
-}
+use tauri_plugin_dialog::DialogExt;
 
 #[tauri::command]
 async fn set_work_dir<R: tauri::Runtime>(
@@ -31,7 +26,6 @@ async fn set_work_dir<R: tauri::Runtime>(
     data_state: State<'_, DataState>,
     app: tauri::AppHandle<R>,
 ) -> Result<(), String> {
-
     let db = data_state.db.clone();
     let tan_engine = data_state.tantivy_engine.clone();
     let embedding = data_state.embedding_engine.clone();
@@ -58,7 +52,10 @@ async fn set_work_dir<R: tauri::Runtime>(
     // 🌟 第二阶段：异步执行向量化和 Usearch 索引
     // 使用 spawn 启动后台任务，不阻塞前端响应
     tauri::async_runtime::spawn(async move {
-        if let Err(e) = embed_and_index_chunks(db, embedding, w_usearch, r_usearch, embed_batch_size,&app).await {
+        if let Err(e) =
+            embed_and_index_chunks(db, embedding, w_usearch, r_usearch, embed_batch_size, &app)
+                .await
+        {
             error!("异步向量化任务失败: {}", e);
         }
     });
@@ -109,19 +106,36 @@ pub fn run() {
                     error!("set log failed{}", e);
                 }
             };
-
-            app.manage(init_data());
-
             app.manage(ChatState {
                 cancel_token: ParkingLock::new(HashMap::new()),
             });
-            Ok(())
+
+            match init_data() {
+                Ok(data_state) => {
+                    app.manage(data_state);
+                    Ok(())
+                }
+                Err(e) => {
+                    // 🌟 弹出原生错误对话框（阻塞式）
+                    app.dialog()
+                        .message(format!(
+                            "应用初始化失败，无法继续启动。\n\n错误详情：\n{}",
+                            e
+                        ))
+                        .title("初始化错误")
+                        .kind(tauri_plugin_dialog::MessageDialogKind::Error)
+                        .blocking_show(); // 阻塞直到用户点击确认
+
+                    log::error!("初始化失败: {:#?}", e);
+
+                    Err(Box::new(std::io::Error::other(e)))
+                }
+            }
         })
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
-            greet,
             set_work_dir,
             search_in,
             save_text_file,

@@ -1,6 +1,6 @@
 use crate::custom_err::apperror::AppError;
 use crate::data::initializer::{
-    API_KEYS, MODEL_LISTS, fetch_models, get_models_or_empty, initialize_llm_cfg,
+    API_KEYS, MODEL_LISTS, fetch_models, get_models_or_empty,
     load_api_key_from_env,
 };
 use log::{debug, error, info};
@@ -424,7 +424,7 @@ pub async fn save_or_update_last_used_llm_from_db(
     debug!("save_or_update_last_used_llm_from_db {:?}", last);
     let used_str = db.get_client_cfg("last_used_llm")?;
     match used_str {
-        Some(s) => {
+        Some(_) => {
             let _ = db.update_client_cfg("last_used_llm", &to_json(&last)?)?;
             Ok(true)
         }

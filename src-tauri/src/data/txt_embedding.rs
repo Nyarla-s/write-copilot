@@ -13,7 +13,7 @@ pub struct LocalCandleEngine {
     model: XLMRobertaModel,
     tokenizer: Tokenizer,
     device: Device,
-    hidden_size: usize,
+    pub hidden_size: usize,
 }
 
 const MAX_BATCH_SIZE: usize = 32;
@@ -60,7 +60,7 @@ impl LocalCandleEngine {
             strategy: TruncationStrategy::LongestFirst,
             stride: 0,
         };
-        tokenizer.with_truncation(Some(truncation_params));
+        let _ = tokenizer.with_truncation(Some(truncation_params));
 
         // 4. 初始化设备 (桌面端默认使用 CPU，如果有 NVIDIA GPU 可改为 Device::new_cuda(0)?)
         let device = Device::cuda_if_available(0).unwrap_or(Device::Cpu);

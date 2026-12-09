@@ -24,10 +24,7 @@ pub struct TantivyEngine {
 
 impl TantivyEngine {
     /// 初始化 Tantivy 引擎
-    pub fn new(
-        index_path: &Path,
-        heap_size_bytes: usize,
-    ) -> Result<Self, Box<dyn std::error::Error>> {
+    pub fn new(index_path: &Path, heap_size_bytes: usize) -> Result<Self> {
         let schema = Self::build_schema();
 
         let index = if index_path.exists() {
@@ -85,7 +82,6 @@ impl TantivyEngine {
 
     /// 批量写入 Chunks
     pub fn add_chunks(&self, chunks: &[ChunkMetadata]) -> Result<(), tantivy::TantivyError> {
-
         debug!("tantivy Adding chunks start");
 
         let writer = self.writer.lock().expect("Failed to lock IndexWriter");
@@ -112,7 +108,6 @@ impl TantivyEngine {
         Ok(())
     }
 
-
     fn get_searcher(&self) -> Result<tantivy::Searcher> {
         // 手动触发 reload，确保能看到最新的 commit 数据
         self.reader.reload()?;
@@ -121,7 +116,6 @@ impl TantivyEngine {
 
     /// 执行 BM25 关键词搜索, 返回 chunkid 和secore
     pub fn search(&self, query_str: &str, limit: usize) -> Result<Vec<(String, f32)>> {
-
         if query_str.trim().is_empty() {
             return Ok(vec![]);
         }
@@ -129,7 +123,6 @@ impl TantivyEngine {
         let search_fields = vec![self.fields.content, self.fields.file_name];
 
         let query_parser = QueryParser::for_index(&self.index, search_fields);
-
 
         let query = match query_parser.parse_query(query_str) {
             Ok(q) => q,

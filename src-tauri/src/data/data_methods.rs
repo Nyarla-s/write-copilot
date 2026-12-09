@@ -6,14 +6,15 @@ use crate::data::txt_embedding::LocalCandleEngine;
 use crate::data::txt_splitter::split_file_into_chunks;
 use crate::data::txt_tantivy::TantivyEngine;
 use crate::data::txt_usearch::UsearchEngine;
-use anyhow::Result;
+use anyhow::{Context, Result, format_err};
 use log::{LevelFilter, debug, error, info};
 use std::collections::HashMap;
 use std::error::Error;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
-use tauri::{Emitter, Runtime};
+use tauri::Manager;
+use tauri::{App, Emitter, Runtime};
 use time::OffsetDateTime;
 use time::macros::format_description;
 
@@ -26,32 +27,40 @@ pub struct DataState {
     pub(crate) rerank_engine: Arc<RerankEngine>,
 }
 
-pub fn init_data() -> DataState {
-    let home = dirs_next::home_dir().unwrap().join(".writer-copilot");
-    fs::create_dir_all(&home).unwrap();
-    let db_path = home.join("writer.db");
-    let tantivy_path = home.join("tantivy");
-    let embedding_path = home.join("embedd").join("bge-m3");
-    let rerank_path = home.join("embedd").join("reranker");
-    let usearch_path = home.join("usearch");
+pub fn init_data() -> Result<DataState> {
+    if let Some(home_base) = dirs_next::home_dir() {
+        let base = home_base.join(".writer-copilot");
+        fs::create_dir_all(&base)?;
 
-    let w_usearch_engine =
-        Arc::from(UsearchEngine::new_for_ingestion(&usearch_path, 1024).unwrap());
-    let r_usearch_engine = Arc::from(UsearchEngine::new_for_search(&usearch_path, 1024).unwrap());
-    let res = RerankEngine::new(&rerank_path);
-    match res {
-        Ok(_) => {}
-        Err(e) => {
-            error!("rerank start failed{}", e);
-        }
-    }
-    DataState {
-        db: Arc::from(Database::new(&db_path).unwrap()),
-        tantivy_engine: Arc::from(TantivyEngine::new(&tantivy_path, 100_000_000).unwrap()),
-        embedding_engine: Arc::from(LocalCandleEngine::new(&embedding_path).unwrap()),
-        w_usearch_engine,
-        r_usearch_engine,
-        rerank_engine: Arc::from(RerankEngine::new(&rerank_path).unwrap()),
+        debug!("home dir: {:?}", base);
+
+        let db_path = base.join("writer.db");
+        let tantivy_path = base.join("tantivy");
+        let embedding_path = base.join("embedd").join("bge-m3");
+        let rerank_path = base.join("embedd").join("reranker");
+        let usearch_path = base.join("usearch");
+
+        let embedding_engine = Arc::from(LocalCandleEngine::new(&embedding_path)?);
+        let w_usearch_engine = Arc::from(UsearchEngine::new_for_ingestion(
+            &usearch_path,
+            embedding_engine.hidden_size,
+        )?);
+        let r_usearch_engine = Arc::from(UsearchEngine::new_for_search(
+            &usearch_path,
+            embedding_engine.hidden_size,
+        )?);
+        let rerank_engine = Arc::from(RerankEngine::new(&rerank_path)?);
+
+        Ok(DataState {
+            db: Arc::from(Database::new(&db_path)?),
+            tantivy_engine: Arc::from(TantivyEngine::new(&tantivy_path, 100_000_000)?),
+            embedding_engine,
+            w_usearch_engine,
+            r_usearch_engine,
+            rerank_engine,
+        })
+    } else {
+        Err(format_err!("no home directory found"))
     }
 }
 

@@ -19,13 +19,6 @@ pub struct ChunkMetadata {
     pub embed: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct BuiltInApiInfo {
-    api_name: String,
-    api_description: String,
-    api_load: String,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, Hash, PartialEq, Eq)]
 pub struct LLMConfig {
     pub api_key: String,

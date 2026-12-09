@@ -72,18 +72,6 @@ static HTTP_CLIENT: LazyLock<Client> = LazyLock::new(|| {
         .expect("Failed to build HTTP client")
 });
 
-pub async fn initialize_llm_cfg() -> Result<bool, AppError> {
-    let _ = API_KEYS.read().get("key");
-    MODEL_LISTS
-        .get_or_try_init(|| async {
-            let models = fetch_models().await?;
-            Ok::<_, AppError>(RwLock::new(models))
-        })
-        .await
-        .map_err(|e| AppError::Unknown(format!("获取模型列表失败 {}", e)))?;
-
-    Ok(true)
-}
 
 /// 外层包装结构体，用于映射 TOML 的根层级
 #[derive(Debug, Deserialize)]
