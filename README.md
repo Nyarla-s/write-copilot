@@ -30,7 +30,9 @@ ui的文字可能会换成更容易理解的暂时这个样子
 - **架构**：XLM-RoBERTa
 - **存放路径**：`%USERPROFILE%\.writer-copilot\embedd\bge-m3\`
 - **推荐模型**：[BAAI/bge-small-zh-v1.5](https://huggingface.co/BAAI/bge-small-zh-v1.5/tree/main)
-
+- 
+> **注意**：更换Embedding模型后原来的usearch索引将失效,需要全量重新向量化导入
+> 
 #### 2. 重排序模型（Reranker）
 
 - **架构**：BERT / RoBERTa
