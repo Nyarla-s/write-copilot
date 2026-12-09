@@ -14,8 +14,7 @@
       {
         "title": "write-copilot",
         "width": 1024,
-        "height": 768,
-        "fullscreen": true
+        "height": 768
       }
     ],
     "security": {
