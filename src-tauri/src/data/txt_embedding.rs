@@ -16,8 +16,6 @@ pub struct LocalCandleEngine {
     pub hidden_size: usize,
 }
 
-const MAX_BATCH_SIZE: usize = 32;
-
 impl LocalCandleEngine {
     /// 🌟 核心：从本地目录加载模型 (绝不联网)
     pub fn new(model_dir: &Path) -> Result<Self> {
@@ -90,31 +88,13 @@ impl LocalCandleEngine {
             return Ok(vec![]);
         }
 
-        // 预先分配足够的容量，避免后续反复扩容
-        let mut all_embeddings = Vec::with_capacity(texts.len());
-
-        // 计算总批次数（向上取整），仅用于日志展示
-        let total_batches = (texts.len() + MAX_BATCH_SIZE - 1) / MAX_BATCH_SIZE;
-
-        // 🌟 核心：按 MAX_BATCH_SIZE 分片处理
-        for (batch_idx, batch_texts) in texts.chunks(MAX_BATCH_SIZE).enumerate() {
-            debug!(
-                "🧩 处理子批次 {}/{} ({} 个文本)...",
-                batch_idx + 1,
-                total_batches,
-                batch_texts.len()
-            );
-
-            // 处理单个小批次，并将结果合并到总结果中
-            let batch_embeddings = self.encode_single_batch(batch_texts)?;
-            all_embeddings.extend(batch_embeddings);
-        }
+        let batch_embeddings = self.encode_single_batch(texts)?;
 
         debug!(
             "Embedding encode_batch end, 最终向量数量: {}",
-            all_embeddings.len()
+            batch_embeddings.len()
         );
-        Ok(all_embeddings)
+        Ok(batch_embeddings)
     }
 
     /// 私有方法：处理单个小批次（不超过 MAX_BATCH_SIZE 个文本）
