@@ -57,6 +57,25 @@ jobs:
           Write-Host "CUDA_PATH=$env:CUDA_PATH"
           Write-Host "CUDA_HOME=$env:CUDA_HOME"
           Write-Host "NVCC=$env:NVCC"
+      - name: Locate NVRTC import library
+        shell: pwsh
+        run: |
+          $root = $env:CUDA_PATH
+          if (-not $root -or -not (Test-Path -LiteralPath $root)) {
+            throw "CUDA_PATH is missing or invalid: '$root'"
+          }
+        
+          Write-Host "Searching CUDA_PATH: $root"
+          $lib = Get-ChildItem -LiteralPath $root -Recurse -File -Filter 'nvrtc.lib' |
+          Where-Object { $_.Directory.Name -eq 'x64' } |
+          Select-Object -First 1
+        
+          if (-not $lib) {
+            throw "No x64 nvrtc.lib found under $root. Check the CUDA version, installer component list, and installation log."
+          }
+        
+          Write-Host "Found NVRTC import library: $($lib.FullName)"
+          "LIB=$($lib.DirectoryName);$env:LIB" >> $env:GITHUB_ENV
 
       - name: Enable corepack
         run: corepack enable
