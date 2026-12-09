@@ -5,6 +5,7 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+
 permissions:
   contents: write
 
@@ -23,34 +24,28 @@ jobs:
         with:
           node-version: 22
 
-      # 激活 MSVC 环境（让 cl.exe 进入 PATH，nvcc 需要它）
       - name: Setup MSVC
         uses: ilammy/msvc-dev-cmd@v1
 
-      # 安装 CUDA Toolkit（只安装 nvcc 和运行时库，不安装驱动）
       - name: Install CUDA Toolkit
         uses: Jimver/cuda-toolkit@v0.2.16
         with:
-          cuda: '12.8'                      # CUDA 版本，与本地保持一致
-          method: 'network'                 # 网络安装，节省空间
-          sub-packages: '["nvcc", "cudart"]' # 只要编译器和运行时，不要完整工具包
+          cuda: '12.8.0'                    # ✅ 修改点：必须使用完整版本号
+          method: 'network'
+          sub-packages: '["nvcc", "cudart"]'
 
-      # 设置 CUDA 环境变量（关键步骤，解决 NvccNotFound）
       - name: Set CUDA environment
         shell: pwsh
         run: |
           $cudaPath = "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8"
           $cudaBin  = "$cudaPath\bin"
 
-          # 将 CUDA bin 目录加入 PATH
           $cudaBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
-          # 设置环境变量供 build.rs 等使用
           "CUDA_PATH=$cudaPath"  | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "CUDA_HOME=$cudaPath"  | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           "NVCC=$cudaBin\nvcc.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      # 验证工具链是否可用（失败会立即报错）
       - name: Verify toolchain
         shell: pwsh
         run: |
@@ -63,7 +58,6 @@ jobs:
           Write-Host "CUDA_HOME=$env:CUDA_HOME"
           Write-Host "NVCC=$env:NVCC"
 
-      # 启用 pnpm
       - name: Enable corepack
         run: corepack enable
 
@@ -74,25 +68,19 @@ jobs:
         with:
           version: 12
 
-      # 安装 Rust 工具链
       - uses: dtolnay/rust-toolchain@stable
 
-      # 安装前端依赖
       - name: Install dependencies
         run: pnpm install
 
-      # 构建 Tauri 应用
       - name: Build
         run: pnpm tauri build
         env:
-          # 显式提供 CUDA 相关环境变量，确保 cargo 能找到 nvcc
           CUDA_PATH: "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v12.8"
           CUDA_HOME: "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v12.8"
           NVCC: "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v12.8\\bin\\nvcc.exe"
-          # 离线模式，避免 sqlx 在构建时尝试连接数据库
           SQLX_OFFLINE: true
 
-      # 上传构建产物到 Release
       - name: Upload to Release
         uses: softprops/action-gh-release@v2
         with:
