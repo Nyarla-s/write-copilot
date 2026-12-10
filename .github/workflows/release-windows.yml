@@ -1,0 +1,111 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    strategy:
+      matrix:
+        os: [windows-2022]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Install CUDA Toolkit
+        uses: Jimver/cuda-toolkit@v0.2.36
+        with:
+          cuda: '12.8.2'                    # ✅ 修改点：必须使用完整版本号
+          method: 'network'
+
+      - name: Set CUDA environment
+        shell: pwsh
+        run: |
+          $cudaPath = "C:\Program Files\NVIDIA GPU Computing Toolkit\CUDA\v12.8"
+          $cudaBin  = "$cudaPath\bin"
+
+          $cudaBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+          "CUDA_PATH=$cudaPath"  | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "CUDA_HOME=$cudaPath"  | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "NVCC=$cudaBin\nvcc.exe" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Verify toolchain
+        shell: pwsh
+        run: |
+          if (-not (Get-Command nvcc -ErrorAction SilentlyContinue)) {
+            throw "nvcc not found in PATH"
+          }
+          nvcc --version
+          where.exe cl
+          Write-Host "CUDA_PATH=$env:CUDA_PATH"
+          Write-Host "CUDA_HOME=$env:CUDA_HOME"
+          Write-Host "NVCC=$env:NVCC"
+      - name: Locate NVRTC import library
+        shell: pwsh
+        run: |
+          $root = $env:CUDA_PATH
+          if (-not $root -or -not (Test-Path -LiteralPath $root)) {
+            throw "CUDA_PATH is missing or invalid: '$root'"
+          }
+        
+          Write-Host "Searching CUDA_PATH: $root"
+          $lib = Get-ChildItem -LiteralPath $root -Recurse -File -Filter 'nvrtc.lib' |
+          Where-Object { $_.Directory.Name -eq 'x64' } |
+          Select-Object -First 1
+        
+          if (-not $lib) {
+            throw "No x64 nvrtc.lib found under $root. Check the CUDA version, installer component list, and installation log."
+          }
+        
+          Write-Host "Found NVRTC import library: $($lib.FullName)"
+          "LIB=$($lib.DirectoryName);$env:LIB" >> $env:GITHUB_ENV
+
+      - name: Enable corepack
+        run: corepack enable
+
+      - name: Prepare pnpm
+        run: corepack prepare pnpm@12.23.0 --activate
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install dependencies
+        run: pnpm install
+
+      - name: Build
+        run: pnpm tauri build
+        env:
+          CUDA_PATH: "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v12.8"
+          CUDA_HOME: "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v12.8"
+          NVCC: "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v12.8\\bin\\nvcc.exe"
+          # 关键：显式指定 GPU 计算能力，避免 CI 上 nvidia-smi 检测失败
+          CUDA_COMPUTE_CAP: "120"
+          SQLX_OFFLINE: true
+
+      - name: Upload to Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            src-tauri/target/release/bundle/**/*
+          prerelease: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
