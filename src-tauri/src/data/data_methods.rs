@@ -69,13 +69,50 @@ pub fn init_data() -> Result<DataState> {
 const LOG_TIME_FORMAT: &[time::format_description::FormatItem<'_>] =
     format_description!("[year]-[month]-[day] [hour]:[minute]:[second].[subsecond digits:3]");
 
+/// 解析环境变量中的日志等级字符串
+fn parse_level_from_env(val: &str) -> LevelFilter {
+    match val.to_lowercase().trim() {
+        "trace" => LevelFilter::Trace,
+        "debug" => LevelFilter::Debug,
+        "info" => LevelFilter::Info,
+        "warn" | "warning" => LevelFilter::Warn,
+        "error" => LevelFilter::Error,
+        "off" => LevelFilter::Off,
+        _ => LevelFilter::Error, // 无法识别时，Release 环境默认回退到 Error
+    }
+}
+
 pub fn setup_logger() -> Result<(), Box<dyn Error>> {
+    // 1. 准备日志目录
     let home = dirs_next::home_dir()
-        .unwrap()
+        .ok_or("无法获取用户主目录")?
         .join(".writer-copilot")
         .join("logs");
     fs::create_dir_all(&home)?;
     let log_file = home.join("app.log");
+
+    // 2. 🌟 核心逻辑：决定当前的日志等级
+    let current_level = match std::env::var("RUST_LOG") {
+        Ok(env_val) => {
+            // 如果设置了环境变量，优先使用环境变量的配置
+            parse_level_from_env(&env_val)
+        }
+        Err(_) => {
+            // 如果没有设置环境变量，根据编译模式 (Debug/Release) 决定默认等级
+            if cfg!(debug_assertions) {
+                // 【需求 1】本地 pnpm tauri dev (Debug 构建) -> 默认 Debug
+                LevelFilter::Debug
+            } else {
+                // 【需求 2】GitHub Release (Release 构建) -> 默认 Error
+                LevelFilter::Error
+            }
+        }
+    };
+
+    // 获取当前 crate 的名称 (通常是 src-tauri 的 package name，如 "app" 或 "writer_copilot")
+    let current_crate = env!("CARGO_CRATE_NAME").replace('-', "_");
+
+    // 3. 配置 fern 日志分发
     fern::Dispatch::new()
         .format(|out, message, record| {
             let now = OffsetDateTime::now_local().unwrap_or_else(|_| OffsetDateTime::now_utc());
@@ -87,10 +124,40 @@ pub fn setup_logger() -> Result<(), Box<dyn Error>> {
                 message
             ))
         })
-        .level(LevelFilter::Debug)
-        .chain(std::io::stdout())
-        .chain(fern::log_file(log_file)?)
+        .level(current_level) // 设置全局基础级别
+        //
+        // 压制第三方库噪音 (即使全局开了 Debug，它们也只显示 Warn/Error)
+        //
+        .level_for("candle_core", LevelFilter::Warn)
+        .level_for("candle_nn", LevelFilter::Warn)
+        .level_for("candle_transformers", LevelFilter::Warn)
+        .level_for("tantivy", LevelFilter::Warn)
+        .level_for("tantivy_jieba", LevelFilter::Warn)
+        .level_for("reqwest", LevelFilter::Warn)
+        .level_for("tokio", LevelFilter::Warn)
+        .level_for("rustls", LevelFilter::Warn)
+        .level_for("tauri", LevelFilter::Info)
+        //
+        // 🌟 确保你自己的业务代码始终遵循全局设定的 current_level
+        //
+        .level_for(current_crate, current_level)
+        .level_for("write_copilot_lib", current_level)
+        //
+        .chain(std::io::stdout()) // 输出到控制台
+        .chain(fern::log_file(log_file)?) // 输出到本地文件
         .apply()?;
+
+    // 打印一条启动日志，验证配置是否生效
+    info!(
+        "✅ 日志系统初始化成功 (当前级别: {:?}, 构建模式: {})",
+        current_level,
+        if cfg!(debug_assertions) {
+            "Debug (本地开发)"
+        } else {
+            "Release (生产环境)"
+        }
+    );
+
     Ok(())
 }
 

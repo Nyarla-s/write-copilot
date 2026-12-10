@@ -8,7 +8,6 @@ use std::collections::HashMap;
 use std::fs;
 use std::sync::LazyLock;
 use tokio::sync::OnceCell;
-use tracing::field::debug;
 
 pub static API_KEYS: LazyLock<RwLock<HashMap<String, LLMConfig>>> = LazyLock::new(|| {
     RwLock::new(load_api_key_from_env().expect("Failed to load API keys from env"))

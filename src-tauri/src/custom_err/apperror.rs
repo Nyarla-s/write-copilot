@@ -1,3 +1,4 @@
+use log::error;
 use serde::Serialize;
 use thiserror::Error;
 /// 应用内部流转的核心错误类型
@@ -92,7 +93,7 @@ impl From<AppError> for ErrorResponse {
         };
 
         // 【重要】在后端打印真实的错误日志（使用 ?err 触发 Debug 格式，保留所有底层细节）
-        tracing::error!(?err, "AppError captured, returning code {}", code);
+        error!("AppError captured, returning code {}: {:?}", code, err);
 
         ErrorResponse {
             code,
