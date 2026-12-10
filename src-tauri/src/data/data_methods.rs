@@ -1,3 +1,4 @@
+use crate::data::ai_methods::reload_all_config;
 use crate::data::db_sqlite::Database;
 use crate::data::file_reader::find_dirs_with_extension;
 use crate::data::reranker::RerankEngine;
@@ -18,7 +19,6 @@ use tauri::{Emitter, Runtime};
 use time::OffsetDateTime;
 use time::macros::format_description;
 use xxhash_rust::xxh64::Xxh64;
-use crate::data::ai_methods::reload_all_config;
 
 pub struct DataState {
     pub(crate) db: Arc<Database>,
@@ -118,6 +118,18 @@ pub async fn embed_and_index_chunks<R: Runtime>(
 
     if total_unembedded == 0 {
         info!("没有需要向量化的 chunks");
+        // 发送完成进度
+        let _ = app.emit(
+            "embed-progress",
+            serde_json::json!({
+                "phase": "complete",
+                "current": 0,
+                "total": total_unembedded,
+                "message": "重复,本次跳过".to_string()
+            }),
+        );
+
+        info!("重复提交, 本次跳过");
         return Ok(());
     }
 

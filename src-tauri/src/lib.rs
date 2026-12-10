@@ -11,7 +11,7 @@ use data::ai_api::{
     delete_a_prompt, delete_ai_provider, get_ai_provider_config, get_all_prompts,
     list_ai_providers, list_llm_by_provider,
 };
-use log::{error, info};
+use log::{debug, error, info};
 use parking_lot::Mutex as ParkingLock;
 use std::collections::HashMap;
 use tauri::{Manager, State};
@@ -59,7 +59,7 @@ async fn set_work_dir<R: tauri::Runtime>(
             error!("异步向量化任务失败: {}", e);
         }
     });
-
+    debug!("向量化 over");
     Ok(())
 }
 
