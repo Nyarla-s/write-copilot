@@ -35,7 +35,7 @@ ui的文字可能会换成更容易理解的暂时这个样子
 > 
 #### 2. 重排序模型（Reranker）
 
-- **架构**：BERT / RoBERTa
+- **架构**：BERT / XLM-RoBERTa
 - **存放路径**：`%USERPROFILE%\.writer-copilot\embedd\reranker\`
 - **推荐模型**：[BAAI/bge-reranker-v2-m3](https://huggingface.co/BAAI/bge-reranker-v2-m3/tree/main)
 
